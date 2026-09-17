@@ -1,0 +1,42 @@
+# Threat model
+
+## Privacy claim
+
+Camera frames, proprioception, and action chunks stay on the robot site.
+The node has no upstream vision or policy provider and does not fail over
+to one. If the offboard loop misses a deadline or the link drops, the robot
+uses its onboard System 1 policy. Operational metadata excludes observations
+and actions.
+
+## Trusted components
+
+- The customer-controlled site (factory, warehouse, or lab LAN/RF)
+- The configured robot-inference binary
+- The configured on-site policy runtime and weights
+- The robot's onboard System 1 stack (safety, servo, local VLA)
+
+A future control plane is not in the observation or action path.
+
+## Enforced in the first slice
+
+- There is no configuration field for a cloud vision or policy API.
+- A late action chunk is dropped, never queued onto the next beat.
+- Missing a deadline is unavailability of System 2, not a retry to a hosted model.
+- Control-plane messages, if enabled later, carry node identity and
+  lifecycle state only — never cameras, joints, or chunks.
+- Logs include robot id, sequence, deadline outcome, and latency —
+  never image bytes or joint trajectories.
+
+## Not yet guaranteed
+
+- RF and wired latency on a moving chassis. Home Wi-Fi is assumed hostile.
+- Isolation of a compromised policy process from site cameras.
+- Attestation or TEEs. This is site-local isolation, not confidential computing.
+- Beating vendor onboard VLA on-device (GR00T on Thor and equivalents).
+
+## Explicit non-goals
+
+- Replacing onboard servo or safety (~100 Hz)
+- Treating private transport of factory video to a public VLM as private inference
+- Silent failover to Gemini, NVIDIA cloud, or any hosted brain
+- Chat completions as the robot control API
