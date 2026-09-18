@@ -1,10 +1,10 @@
 # Cerebral Robot Inference
 
-Site-local **System 2** for robot fleets: observation streams in, action
-chunks out, under a deadline. If the chunk is late or the link dies, the
-robot keeps its onboard System 1. Cameras never leave the site.
+**On-site GPU multiplexing for robot fleets — late actions expire.**
 
-This is not a chat LLM proxy, not a TEE, and not an onboard servo stack.
+Observation streams in, action chunks out, under a deadline. If the chunk
+is late or the link dies, the robot keeps its onboard reflex. This is not
+a chat LLM, not a faraway cloud brain, and not the servo stack in the chest.
 
 ```
 robot  --obs (cameras, joints, t, deadline)-->  site GPU
@@ -24,12 +24,12 @@ The product is the **offboard planner + fleet multiplexer** on a LAN or
 controlled factory RF: time-synced batching, p99 budgets, fail closed to
 onboard policy.
 
-## Run the stub
+## Run
 
-Python 3.11+. No extra packages. From the repo root:
+Rust 1.97.1. From the repo root:
 
 ```sh
-PYTHONPATH=src python3 -m robot_inference --bind 127.0.0.1:8080
+cargo run --release -- --bind 127.0.0.1:8080
 ```
 
 In another shell:
@@ -37,17 +37,18 @@ In another shell:
 ```sh
 python3 examples/send_observation.py
 python3 examples/send_observation.py --late
-PYTHONPATH=src python3 -m unittest discover -s tests -v
+cargo test
 ```
 
 `POST /v1/act` accepts one observation JSON document and returns an action
 chunk, or **204** if the deadline has already passed. Silence is the fail-closed
-signal. The stub policy copies current joint positions into a one-step hold
-chunk — it is not a VLA.
+signal. Unknown fields (including any `upstream` provider) are rejected. The
+hold policy copies current joint positions into a one-step chunk — it is not a
+VLA.
 
 Streaming gRPC is sketched in
-`proto/cerebral/robot_inference/v1/control.proto`. The HTTP stub exists so
-the loop can be exercised without codegen.
+`proto/cerebral/robot_inference/v1/control.proto`. HTTP is the first
+implementation of that contract.
 
 ## Status
 

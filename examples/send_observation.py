@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Send one observation to the stub. --late forces a deadline in the past."""
+"""Send one observation to the Rust server. --late forces a deadline in the past."""
 
 from __future__ import annotations
 

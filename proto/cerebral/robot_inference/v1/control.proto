@@ -25,7 +25,8 @@ message Observation {
 
 message CameraFrame {
   string camera_id = 1;
-  // JPEG bytes in the stub. Production encodings are an implementation detail.
+  // JPEG bytes. HTTP JSON currently uses jpeg_base64; production encodings
+  // are an implementation detail.
   bytes jpeg = 2;
   int32 width = 3;
   int32 height = 4;

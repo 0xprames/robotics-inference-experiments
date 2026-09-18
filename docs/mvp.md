@@ -13,7 +13,7 @@ camera frames, joints, or actions.
 
 - Accept an observation (cameras, proprioception, timestamp, deadline, robot id).
 - Return an action chunk with a validity horizon, or drop it if late.
-- Speak a documented protocol (proto + HTTP stub), not chat completions.
+- Speak a documented protocol (proto + HTTP), not chat completions.
 - Keep liveness up while the policy is loading; readiness fails closed.
 - Demonstrate cable-pull: missing chunks do not crash the client contract.
 - No configuration field for a hosted vision or policy API.
