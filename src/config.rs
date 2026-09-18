@@ -1,0 +1,45 @@
+use std::time::Duration;
+
+/// Fleet multiplexer knobs. Defaults match a single-robot warmup on a LAN.
+#[derive(Clone, Debug)]
+pub struct Config {
+    /// Wait this long after the first observation in a tick to form a batch.
+    pub batch_window: Duration,
+    /// Maximum distinct robots inferred together.
+    pub max_batch: usize,
+    /// New robots are refused while recent chunk p99 exceeds this.
+    pub admit_p99: Duration,
+    /// Samples required before p99 is trusted for admission.
+    pub min_samples: usize,
+    /// Robots admitted before the p99 gate applies. Default 1.
+    pub warmup_robots: usize,
+    /// In-flight observations the node will queue.
+    pub queue_depth: usize,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            batch_window: Duration::from_millis(8),
+            max_batch: 8,
+            admit_p99: Duration::from_millis(25),
+            min_samples: 16,
+            warmup_robots: 1,
+            queue_depth: 256,
+        }
+    }
+}
+
+impl Config {
+    pub fn max_batch(&self) -> usize {
+        self.max_batch.max(1)
+    }
+
+    pub fn warmup_robots(&self) -> usize {
+        self.warmup_robots.max(1)
+    }
+
+    pub fn queue_depth(&self) -> usize {
+        self.queue_depth.max(1)
+    }
+}

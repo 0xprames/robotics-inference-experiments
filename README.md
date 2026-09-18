@@ -37,6 +37,8 @@ In another shell:
 ```sh
 python3 examples/send_observation.py
 python3 examples/send_observation.py --late
+python3 examples/send_observation.py --robot-id arm-02
+curl -s http://127.0.0.1:8080/metrics
 cargo test
 ```
 
@@ -46,14 +48,19 @@ signal. Unknown fields (including any `upstream` provider) are rejected. The
 hold policy copies current joint positions into a one-step chunk — it is not a
 VLA.
 
+Observations that arrive in the same `--batch-window-ms` are inferred as one
+batch (one slot per robot). `/metrics` exposes p50/p99 of chunk latency with no
+observation bodies. A new `robot_id` past `--warmup-robots` is **503** until
+that p99 is at or under `--admit-p99-ms`.
+
 Streaming gRPC is sketched in
 `proto/cerebral/robot_inference/v1/control.proto`. HTTP is the first
 implementation of that contract.
 
 ## Status
 
-Fake: policy weights, GR00T/π0/TensorRT runtime, fleet batching, ROS2, RF
-schedule, enrollment. Real: deadline drop, no upstream field, observation
-schema, fail-closed 204.
+Fake: policy weights, GR00T/π0/TensorRT runtime, ROS2, RF schedule, enrollment.
+Real: deadline drop, windowed fleet batching, p50/p99, p99 admission gate, no
+upstream field, fail-closed 204.
 
 See [`docs/mvp.md`](docs/mvp.md) and [`docs/threat-model.md`](docs/threat-model.md).

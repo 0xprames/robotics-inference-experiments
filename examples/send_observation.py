@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--url", default="http://127.0.0.1:8080/v1/act")
+    parser.add_argument("--robot-id", default="arm-01")
     parser.add_argument("--late", action="store_true")
     args = parser.parse_args()
 
@@ -20,7 +21,7 @@ def main() -> None:
     captured = now - timedelta(milliseconds=5)
     deadline = now - timedelta(seconds=1) if args.late else now + timedelta(milliseconds=80)
     payload = {
-        "robot_id": "arm-01",
+        "robot_id": args.robot_id,
         "sequence": 1,
         "captured_at": captured.isoformat().replace("+00:00", "Z"),
         "deadline_at": deadline.isoformat().replace("+00:00", "Z"),

@@ -1,16 +1,35 @@
+use std::time::Duration;
+
 use anyhow::{Context, Result};
 use clap::Parser;
 use tracing::info;
 use tracing_subscriber::EnvFilter;
 
+use robot_inference::Config;
+
 #[derive(Parser)]
 #[command(
     version,
-    about = "Site-local System 2: observations in, action chunks out"
+    about = "On-site GPU multiplexing for robot fleets — late actions expire"
 )]
 struct Cli {
     #[arg(long, default_value = "127.0.0.1:8080")]
     bind: String,
+    /// Milliseconds to wait after the first observation in a tick.
+    #[arg(long, default_value_t = 8)]
+    batch_window_ms: u64,
+    /// Maximum robots inferred together.
+    #[arg(long, default_value_t = 8)]
+    max_batch: usize,
+    /// Refuse a new robot while chunk p99 exceeds this many milliseconds.
+    #[arg(long, default_value_t = 25)]
+    admit_p99_ms: u64,
+    /// Samples required before p99 is used for admission.
+    #[arg(long, default_value_t = 16)]
+    min_samples: usize,
+    /// Robots allowed before the p99 gate. Default one.
+    #[arg(long, default_value_t = 1)]
+    warmup_robots: usize,
 }
 
 #[tokio::main]
@@ -20,11 +39,25 @@ async fn main() -> Result<()> {
         .init();
 
     let cli = Cli::parse();
+    let config = Config {
+        batch_window: Duration::from_millis(cli.batch_window_ms),
+        max_batch: cli.max_batch,
+        admit_p99: Duration::from_millis(cli.admit_p99_ms),
+        min_samples: cli.min_samples,
+        warmup_robots: cli.warmup_robots,
+        queue_depth: 256,
+    };
     let listener = tokio::net::TcpListener::bind(&cli.bind)
         .await
         .with_context(|| format!("could not bind {}", cli.bind))?;
-    info!(listen = %cli.bind, "robot-inference listening");
-    axum::serve(listener, robot_inference::router())
+    info!(
+        listen = %cli.bind,
+        batch_window_ms = cli.batch_window_ms,
+        max_batch = cli.max_batch,
+        admit_p99_ms = cli.admit_p99_ms,
+        "robot-inference listening"
+    );
+    axum::serve(listener, robot_inference::router(config))
         .with_graceful_shutdown(shutdown())
         .await
         .context("HTTP server failed")

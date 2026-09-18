@@ -24,6 +24,12 @@ camera frames, joints, or actions.
 - p50 / p99 instrumentation without logging observations.
 - Second robot on the same GPU only after p99 holds.
 
+The HTTP node now waits `--batch-window-ms` (default 8 ms) to form a batch,
+coalesces to one observation per robot, and runs `Policy::infer_batch`.
+`GET /metrics` is the p50/p99 surface. Default `--warmup-robots 1` admits the
+first robot immediately; further robots get 503 until chunk p99 is under
+`--admit-p99-ms`.
+
 ## Milestone 3: managed site
 
 - Outbound-only management with lifecycle metadata only.
@@ -40,5 +46,7 @@ camera frames, joints, or actions.
 ## Acceptance
 
 A robot client can POST an on-time observation and receive a chunk, POST a
-late observation and receive 204, and treat disconnect as System 1. Tests
-prove there is no upstream provider field and no observation bodies in logs.
+late observation and receive 204, and treat disconnect as System 1. Two robots
+in the same window share one batch. A second robot is refused while p99 is
+over budget. Tests prove there is no upstream provider field and no
+observation bodies in metrics or logs.

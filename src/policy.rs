@@ -1,4 +1,6 @@
-use chrono::{DateTime, Duration, Utc};
+use std::time::Duration;
+
+use chrono::{DateTime, Duration as ChronoDuration, Utc};
 
 use crate::protocol::{ActionChunk, ActionStep, Observation};
 
@@ -7,7 +9,7 @@ pub fn is_late(observation: &Observation, now: DateTime<Utc>) -> bool {
 }
 
 pub fn hold_chunk(observation: &Observation) -> ActionChunk {
-    let horizon = Duration::milliseconds(50);
+    let horizon = ChronoDuration::milliseconds(50);
     let joints = if observation.proprioception.joint_positions.is_empty() {
         vec![0.0]
     } else {
@@ -21,6 +23,26 @@ pub fn hold_chunk(observation: &Observation) -> ActionChunk {
             joint_positions: joints,
             duration_ms: 50,
         }],
+    }
+}
+
+/// One batched forward. The hold policy copies joints; a VLA replaces this.
+pub trait Policy: Send + Sync + 'static {
+    fn infer_batch(&self, observations: &[Observation]) -> Vec<ActionChunk>;
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct HoldPolicy {
+    /// Test hook. Production stays at zero.
+    pub delay: Duration,
+}
+
+impl Policy for HoldPolicy {
+    fn infer_batch(&self, observations: &[Observation]) -> Vec<ActionChunk> {
+        if !self.delay.is_zero() {
+            std::thread::sleep(self.delay);
+        }
+        observations.iter().map(hold_chunk).collect()
     }
 }
 

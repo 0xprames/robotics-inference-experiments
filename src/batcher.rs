@@ -1,0 +1,157 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Instant;
+
+use chrono::Utc;
+use tokio::sync::{mpsc, oneshot};
+use tracing::info;
+
+use crate::config::Config;
+use crate::metrics::Metrics;
+use crate::policy::{Policy, is_late};
+use crate::protocol::{ActionChunk, Observation};
+
+pub enum ActOutcome {
+    Chunk(ActionChunk),
+    Late { robot_id: String, sequence: u64 },
+}
+
+struct Pending {
+    observation: Observation,
+    received_at: Instant,
+    respond: oneshot::Sender<ActOutcome>,
+}
+
+#[derive(Clone)]
+pub struct Batcher {
+    tx: mpsc::Sender<Pending>,
+}
+
+impl Batcher {
+    pub fn spawn(config: Config, policy: Arc<dyn Policy>, metrics: Metrics) -> Self {
+        let (tx, rx) = mpsc::channel(config.queue_depth());
+        tokio::spawn(run(rx, config, policy, metrics));
+        Self { tx }
+    }
+
+    pub async fn submit(&self, observation: Observation) -> Result<ActOutcome, SubmitError> {
+        let (respond, rx) = oneshot::channel();
+        self.tx
+            .try_send(Pending {
+                observation,
+                received_at: Instant::now(),
+                respond,
+            })
+            .map_err(|_| SubmitError::Backpressure)?;
+        rx.await.map_err(|_| SubmitError::Canceled)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SubmitError {
+    Backpressure,
+    Canceled,
+}
+
+async fn run(
+    mut rx: mpsc::Receiver<Pending>,
+    config: Config,
+    policy: Arc<dyn Policy>,
+    metrics: Metrics,
+) {
+    loop {
+        let Some(first) = rx.recv().await else {
+            return;
+        };
+        let mut batch = vec![first];
+        let window_end = tokio::time::Instant::now() + config.batch_window;
+        while batch.len() < config.max_batch() {
+            match tokio::time::timeout_at(window_end, rx.recv()).await {
+                Ok(Some(item)) => batch.push(item),
+                Ok(None) => break,
+                Err(_) => break,
+            }
+        }
+        dispatch(batch, &policy, &metrics).await;
+    }
+}
+
+async fn dispatch(batch: Vec<Pending>, policy: &Arc<dyn Policy>, metrics: &Metrics) {
+    let coalesced = coalesce(batch, metrics);
+    let now = Utc::now();
+    let mut ready = Vec::new();
+    for pending in coalesced {
+        if is_late(&pending.observation, now) {
+            reply_late(pending, metrics);
+            continue;
+        }
+        ready.push(pending);
+    }
+    if ready.is_empty() {
+        return;
+    }
+
+    metrics.record_batch(ready.len());
+    info!(robots = ready.len(), "batch");
+
+    let observations: Vec<Observation> = ready
+        .iter()
+        .map(|pending| pending.observation.clone())
+        .collect();
+    let policy = Arc::clone(policy);
+    let chunks = match tokio::task::spawn_blocking(move || policy.infer_batch(&observations)).await
+    {
+        Ok(chunks) => chunks,
+        Err(_) => {
+            for pending in ready {
+                reply_late(pending, metrics);
+            }
+            return;
+        }
+    };
+
+    let mut chunks = chunks.into_iter();
+    for pending in ready {
+        match chunks.next() {
+            Some(chunk) => {
+                let latency = pending.received_at.elapsed();
+                metrics.record_serve(latency);
+                let _ = pending.respond.send(ActOutcome::Chunk(chunk));
+            }
+            None => reply_late(pending, metrics),
+        }
+    }
+}
+
+fn coalesce(batch: Vec<Pending>, metrics: &Metrics) -> Vec<Pending> {
+    let mut by_robot: HashMap<String, Pending> = HashMap::new();
+    for pending in batch {
+        match by_robot.remove(&pending.observation.robot_id) {
+            None => {
+                by_robot.insert(pending.observation.robot_id.clone(), pending);
+            }
+            Some(older) => {
+                let (keep, drop) = if pending.observation.sequence >= older.observation.sequence {
+                    (pending, older)
+                } else {
+                    (older, pending)
+                };
+                metrics.record_superseded();
+                let _ = drop.respond.send(ActOutcome::Late {
+                    robot_id: drop.observation.robot_id,
+                    sequence: drop.observation.sequence,
+                });
+                by_robot.insert(keep.observation.robot_id.clone(), keep);
+            }
+        }
+    }
+    by_robot.into_values().collect()
+}
+
+fn reply_late(pending: Pending, metrics: &Metrics) {
+    metrics.record_drop();
+    let _ = pending.respond.send(ActOutcome::Late {
+        robot_id: pending.observation.robot_id,
+        sequence: pending.observation.sequence,
+    });
+}

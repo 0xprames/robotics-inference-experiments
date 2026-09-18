@@ -1,7 +1,9 @@
+use std::sync::Arc;
+
 use axum::{
     Json, Router,
     body::Bytes,
-    extract::DefaultBodyLimit,
+    extract::{DefaultBodyLimit, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::IntoResponse,
     routing::{get, post},
@@ -9,20 +11,49 @@ use axum::{
 use chrono::Utc;
 use tracing::info;
 
-use crate::{
-    policy::{hold_chunk, is_late},
-    protocol::Observation,
-};
+use crate::admission::{Admission, Decision};
+use crate::batcher::{ActOutcome, Batcher, SubmitError};
+use crate::config::Config;
+use crate::metrics::Metrics;
+use crate::policy::{HoldPolicy, Policy, is_late};
+use crate::protocol::Observation;
 
 const MAX_REQUEST_BYTES: usize = 8 * 1024 * 1024;
 
-pub fn router() -> Router {
+#[derive(Clone)]
+struct App {
+    batcher: Batcher,
+    metrics: Metrics,
+    admission: Admission,
+}
+
+impl App {
+    fn new(config: Config, policy: Arc<dyn Policy>) -> Self {
+        let metrics = Metrics::new();
+        let admission = Admission::new(config.clone(), metrics.clone());
+        let batcher = Batcher::spawn(config, policy, metrics.clone());
+        Self {
+            batcher,
+            metrics,
+            admission,
+        }
+    }
+}
+
+pub fn router(config: Config) -> Router {
+    router_with_policy(config, Arc::new(HoldPolicy::default()))
+}
+
+pub fn router_with_policy(config: Config, policy: Arc<dyn Policy>) -> Router {
+    let app = App::new(config, policy);
     Router::new()
         .route("/livez", get(livez))
         .route("/readyz", get(readyz))
+        .route("/metrics", get(metrics))
         .route("/v1/act", post(act))
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
         .layer(tower_http::trace::TraceLayer::new_for_http())
+        .with_state(app)
 }
 
 async fn livez() -> impl IntoResponse {
@@ -33,7 +64,14 @@ async fn readyz() -> impl IntoResponse {
     (StatusCode::OK, "ok\n")
 }
 
-async fn act(body: Bytes) -> impl IntoResponse {
+async fn metrics(State(app): State<App>) -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/plain; version=0.0.4")],
+        app.metrics.prometheus(app.admission.admitted()),
+    )
+}
+
+async fn act(State(app): State<App>, body: Bytes) -> impl IntoResponse {
     if body.is_empty() {
         return json_error(StatusCode::BAD_REQUEST, "invalid observation");
     }
@@ -51,24 +89,38 @@ async fn act(body: Bytes) -> impl IntoResponse {
             sequence = observation.sequence,
             "dropped late chunk"
         );
-        let mut response_headers = HeaderMap::new();
-        if let Ok(value) = HeaderValue::from_str(&observation.robot_id) {
-            response_headers.insert("x-robot-id", value);
-        }
-        if let Ok(value) = HeaderValue::from_str(&observation.sequence.to_string()) {
-            response_headers.insert("x-sequence", value);
-        }
-        return (StatusCode::NO_CONTENT, response_headers).into_response();
+        app.metrics.record_drop();
+        return late_response(&observation.robot_id, observation.sequence);
     }
 
-    let chunk = hold_chunk(&observation);
-    info!(
-        robot_id = %chunk.robot_id,
-        sequence = chunk.in_response_to_sequence,
-        steps = chunk.steps.len(),
-        "chunk"
-    );
-    (StatusCode::OK, Json(chunk)).into_response()
+    if app.admission.check(&observation.robot_id) == Decision::Deny {
+        info!(
+            robot_id = %observation.robot_id,
+            admitted = app.admission.admitted(),
+            "refused robot; p99 over budget"
+        );
+        return json_error(StatusCode::SERVICE_UNAVAILABLE, "p99 over budget");
+    }
+
+    match app.batcher.submit(observation).await {
+        Ok(ActOutcome::Chunk(chunk)) => (StatusCode::OK, Json(chunk)).into_response(),
+        Ok(ActOutcome::Late { robot_id, sequence }) => late_response(&robot_id, sequence),
+        Err(SubmitError::Backpressure) => {
+            json_error(StatusCode::SERVICE_UNAVAILABLE, "backpressure")
+        }
+        Err(SubmitError::Canceled) => json_error(StatusCode::SERVICE_UNAVAILABLE, "canceled"),
+    }
+}
+
+fn late_response(robot_id: &str, sequence: u64) -> axum::response::Response {
+    let mut response_headers = HeaderMap::new();
+    if let Ok(value) = HeaderValue::from_str(robot_id) {
+        response_headers.insert("x-robot-id", value);
+    }
+    if let Ok(value) = HeaderValue::from_str(&sequence.to_string()) {
+        response_headers.insert("x-sequence", value);
+    }
+    (StatusCode::NO_CONTENT, response_headers).into_response()
 }
 
 fn json_error(status: StatusCode, message: &'static str) -> axum::response::Response {
@@ -82,24 +134,29 @@ fn json_error(status: StatusCode, message: &'static str) -> axum::response::Resp
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
     use axum::{
         body::Body,
         http::{Request, StatusCode},
     };
-    use chrono::{Duration, Utc};
+    use chrono::{Duration as ChronoDuration, Utc};
     use http_body_util::BodyExt;
     use serde_json::{Value, json};
     use tower::ServiceExt;
 
-    use super::router;
+    use super::{router, router_with_policy};
+    use crate::config::Config;
+    use crate::policy::HoldPolicy;
 
-    fn on_time_observation() -> Value {
+    fn on_time_observation(robot_id: &str, sequence: u64) -> Value {
         let now = Utc::now();
         json!({
-            "robot_id": "arm-01",
-            "sequence": 3,
+            "robot_id": robot_id,
+            "sequence": sequence,
             "captured_at": now,
-            "deadline_at": now + Duration::seconds(1),
+            "deadline_at": now + ChronoDuration::seconds(1),
             "proprioception": { "joint_positions": [0.2] }
         })
     }
@@ -110,13 +167,24 @@ mod tests {
             "robot_id": "arm-01",
             "sequence": 4,
             "captured_at": now,
-            "deadline_at": now - Duration::seconds(1),
+            "deadline_at": now - ChronoDuration::seconds(1),
             "proprioception": { "joint_positions": [0.2] }
         })
     }
 
-    async fn post_act(payload: Value) -> (StatusCode, Vec<u8>) {
-        let response = router()
+    fn test_config() -> Config {
+        Config {
+            batch_window: Duration::from_millis(5),
+            max_batch: 8,
+            admit_p99: Duration::from_millis(100),
+            min_samples: 0,
+            warmup_robots: 8,
+            queue_depth: 32,
+        }
+    }
+
+    async fn post_act_on(app: axum::Router, payload: Value) -> (StatusCode, Vec<u8>) {
+        let response = app
             .oneshot(
                 Request::builder()
                     .method("POST")
@@ -132,9 +200,13 @@ mod tests {
         (status, body.to_vec())
     }
 
+    async fn post_act(payload: Value) -> (StatusCode, Vec<u8>) {
+        post_act_on(router(test_config()), payload).await
+    }
+
     #[tokio::test]
     async fn on_time_returns_chunk() {
-        let (status, body) = post_act(on_time_observation()).await;
+        let (status, body) = post_act(on_time_observation("arm-01", 3)).await;
         assert_eq!(status, StatusCode::OK);
         let chunk: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(chunk["in_response_to_sequence"], 3);
@@ -152,7 +224,7 @@ mod tests {
 
     #[tokio::test]
     async fn rejects_an_upstream_field() {
-        let mut payload = on_time_observation();
+        let mut payload = on_time_observation("arm-01", 3);
         payload["upstream"] = json!("https://hosted-policy.example");
         let (status, _) = post_act(payload).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -160,7 +232,7 @@ mod tests {
 
     #[tokio::test]
     async fn livez_is_ok() {
-        let response = router()
+        let response = router(test_config())
             .oneshot(
                 Request::builder()
                     .uri("/livez")
@@ -170,5 +242,76 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn two_robots_share_one_batch() {
+        let app = router(Config {
+            batch_window: Duration::from_millis(40),
+            ..test_config()
+        });
+        let left = app.clone().oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/act")
+                .header("content-type", "application/json")
+                .body(Body::from(on_time_observation("arm-01", 1).to_string()))
+                .unwrap(),
+        );
+        let right = app.clone().oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/act")
+                .header("content-type", "application/json")
+                .body(Body::from(on_time_observation("arm-02", 1).to_string()))
+                .unwrap(),
+        );
+        let (left, right) = tokio::join!(left, right);
+        assert_eq!(left.unwrap().status(), StatusCode::OK);
+        assert_eq!(right.unwrap().status(), StatusCode::OK);
+
+        let metrics = app
+            .oneshot(
+                Request::builder()
+                    .uri("/metrics")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body = metrics.into_body().collect().await.unwrap().to_bytes();
+        let text = String::from_utf8(body.to_vec()).unwrap();
+        assert!(text.contains("robot_inference_last_batch_size 2"));
+        assert!(text.contains("quantile=\"0.99\""));
+        assert!(!text.contains("jpeg"));
+        assert!(!text.contains("joint_positions"));
+        assert!(!text.contains("0.2"));
+    }
+
+    #[tokio::test]
+    async fn second_robot_denied_until_p99_holds() {
+        let slow = HoldPolicy {
+            delay: Duration::from_millis(30),
+        };
+        let app = router_with_policy(
+            Config {
+                batch_window: Duration::from_millis(1),
+                warmup_robots: 1,
+                min_samples: 1,
+                admit_p99: Duration::from_millis(10),
+                ..test_config()
+            },
+            Arc::new(slow),
+        );
+
+        let (status, _) = post_act_on(app.clone(), on_time_observation("arm-01", 1)).await;
+        assert_eq!(status, StatusCode::OK);
+
+        let (status, body) = post_act_on(app.clone(), on_time_observation("arm-02", 1)).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(String::from_utf8_lossy(&body).contains("p99 over budget"));
+
+        let (status, _) = post_act_on(app, on_time_observation("arm-01", 2)).await;
+        assert_eq!(status, StatusCode::OK);
     }
 }
