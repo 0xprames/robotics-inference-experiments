@@ -1,0 +1,277 @@
+use std::net::SocketAddr;
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use chrono::{DateTime, Utc};
+use tokio::sync::mpsc;
+use tokio_stream::wrappers::ReceiverStream;
+use tonic::{Request, Response, Status, Streaming};
+use tracing::info;
+
+use crate::admission::Decision;
+use crate::app::App;
+use crate::batcher::ActOutcome;
+use crate::policy::is_late;
+use crate::protocol::{ActionChunk, ActionStep, CameraFrame, Observation, Proprioception};
+
+pub mod pb {
+    tonic::include_proto!("cerebral.robot_inference.v1");
+}
+
+use pb::robot_inference_server::{RobotInference, RobotInferenceServer};
+
+#[derive(Clone)]
+pub struct ControlService {
+    app: App,
+}
+
+impl ControlService {
+    pub fn new(app: App) -> Self {
+        Self { app }
+    }
+}
+
+pub fn service(app: App) -> RobotInferenceServer<ControlService> {
+    RobotInferenceServer::new(ControlService::new(app))
+}
+
+pub async fn serve_grpc(
+    addr: SocketAddr,
+    app: App,
+    shutdown: impl std::future::Future<Output = ()> + Send + 'static,
+) -> Result<(), tonic::transport::Error> {
+    tonic::transport::Server::builder()
+        .add_service(service(app))
+        .serve_with_shutdown(addr, shutdown)
+        .await
+}
+
+#[tonic::async_trait]
+impl RobotInference for ControlService {
+    type ControlStream = ReceiverStream<Result<pb::ActionChunk, Status>>;
+
+    async fn control(
+        &self,
+        request: Request<Streaming<pb::Observation>>,
+    ) -> Result<Response<Self::ControlStream>, Status> {
+        let mut inbound = request.into_inner();
+        let app = self.app.clone();
+        let (tx, rx) = mpsc::channel(32);
+        tokio::spawn(async move {
+            loop {
+                let message = match inbound.message().await {
+                    Ok(Some(message)) => message,
+                    Ok(None) => break,
+                    Err(status) => {
+                        let _ = tx.send(Err(status)).await;
+                        break;
+                    }
+                };
+                let observation = match observation_from_proto(message) {
+                    Ok(observation) => observation,
+                    Err(_) => continue,
+                };
+                if is_late(&observation, Utc::now()) {
+                    info!(
+                        robot_id = %observation.robot_id,
+                        sequence = observation.sequence,
+                        "dropped late chunk"
+                    );
+                    app.metrics.record_drop();
+                    continue;
+                }
+                if app.admission.check(&observation.robot_id) == Decision::Deny {
+                    info!(
+                        robot_id = %observation.robot_id,
+                        admitted = app.admission.admitted(),
+                        "refused robot; p99 over budget"
+                    );
+                    continue;
+                }
+                match app.batcher.submit(observation).await {
+                    Ok(ActOutcome::Chunk(chunk)) => {
+                        if tx.send(Ok(action_chunk_to_proto(&chunk))).await.is_err() {
+                            break;
+                        }
+                    }
+                    Ok(ActOutcome::Late { .. }) => {}
+                    Err(_) => {
+                        let _ = tx.send(Err(Status::unavailable("backpressure"))).await;
+                        break;
+                    }
+                }
+            }
+        });
+        Ok(Response::new(ReceiverStream::new(rx)))
+    }
+}
+
+fn observation_from_proto(value: pb::Observation) -> Result<Observation, Status> {
+    if value.robot_id.is_empty() {
+        return Err(Status::invalid_argument("robot_id required"));
+    }
+    Ok(Observation {
+        robot_id: value.robot_id,
+        sequence: value.sequence,
+        captured_at: timestamp_to_utc(value.captured_at)?,
+        deadline_at: timestamp_to_utc(value.deadline_at)?,
+        cameras: value.cameras.into_iter().map(camera_from_proto).collect(),
+        proprioception: value
+            .proprioception
+            .map(proprioception_from_proto)
+            .unwrap_or_default(),
+    })
+}
+
+fn camera_from_proto(frame: pb::CameraFrame) -> CameraFrame {
+    CameraFrame {
+        camera_id: frame.camera_id,
+        jpeg_base64: STANDARD.encode(frame.jpeg),
+        width: frame.width,
+        height: frame.height,
+    }
+}
+
+fn proprioception_from_proto(value: pb::Proprioception) -> Proprioception {
+    Proprioception {
+        joint_positions: value.joint_positions,
+        joint_velocities: value.joint_velocities,
+        end_effector_pose: value.end_effector_pose,
+    }
+}
+
+fn action_chunk_to_proto(chunk: &ActionChunk) -> pb::ActionChunk {
+    pb::ActionChunk {
+        robot_id: chunk.robot_id.clone(),
+        in_response_to_sequence: chunk.in_response_to_sequence,
+        valid_until: Some(utc_to_timestamp(chunk.valid_until)),
+        steps: chunk
+            .steps
+            .iter()
+            .map(|step: &ActionStep| pb::ActionStep {
+                joint_positions: step.joint_positions.clone(),
+                duration_ms: step.duration_ms,
+            })
+            .collect(),
+    }
+}
+
+fn timestamp_to_utc(value: Option<prost_types::Timestamp>) -> Result<DateTime<Utc>, Status> {
+    let value = value.ok_or_else(|| Status::invalid_argument("timestamp required"))?;
+    DateTime::from_timestamp(value.seconds, value.nanos.unsigned_abs())
+        .ok_or_else(|| Status::invalid_argument("invalid timestamp"))
+}
+
+fn utc_to_timestamp(value: DateTime<Utc>) -> prost_types::Timestamp {
+    prost_types::Timestamp {
+        seconds: value.timestamp(),
+        nanos: value.timestamp_subsec_nanos() as i32,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::SocketAddr;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use chrono::Utc;
+    use tokio_stream::StreamExt;
+    use tonic::Request;
+    use tonic::transport::Channel;
+
+    use super::pb::robot_inference_client::RobotInferenceClient;
+    use super::pb::{Observation, Proprioception};
+    use super::{serve_grpc, service};
+    use crate::app::App;
+    use crate::config::Config;
+    use crate::policy::HoldPolicy;
+
+    fn test_config() -> Config {
+        Config {
+            batch_window: Duration::from_millis(5),
+            max_batch: 8,
+            admit_p99: Duration::from_millis(100),
+            min_samples: 0,
+            warmup_robots: 8,
+            queue_depth: 32,
+            policy_timeout: Duration::from_millis(200),
+        }
+    }
+
+    fn proto_observation(robot_id: &str, sequence: u64, late: bool) -> Observation {
+        let now = Utc::now();
+        let captured = prost_types::Timestamp {
+            seconds: now.timestamp(),
+            nanos: now.timestamp_subsec_nanos() as i32,
+        };
+        let deadline = if late {
+            now - chrono::Duration::seconds(1)
+        } else {
+            now + chrono::Duration::seconds(1)
+        };
+        Observation {
+            robot_id: robot_id.into(),
+            sequence,
+            captured_at: Some(captured),
+            deadline_at: Some(prost_types::Timestamp {
+                seconds: deadline.timestamp(),
+                nanos: deadline.timestamp_subsec_nanos() as i32,
+            }),
+            cameras: Vec::new(),
+            proprioception: Some(Proprioception {
+                joint_positions: vec![0.2],
+                joint_velocities: Vec::new(),
+                end_effector_pose: Vec::new(),
+            }),
+        }
+    }
+
+    async fn start_server() -> (SocketAddr, App) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(listener);
+        let app = App::new(test_config(), Arc::new(HoldPolicy::default()));
+        let serving = app.clone();
+        tokio::spawn(async move {
+            serve_grpc(addr, serving, std::future::pending())
+                .await
+                .unwrap();
+        });
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        (addr, app)
+    }
+
+    async fn client(addr: SocketAddr) -> RobotInferenceClient<Channel> {
+        RobotInferenceClient::connect(format!("http://{addr}"))
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn on_time_stream_returns_chunk() {
+        let (addr, _) = start_server().await;
+        let mut client = client(addr).await;
+        let request = Request::new(tokio_stream::iter([proto_observation("arm-01", 3, false)]));
+        let mut outbound = client.control(request).await.unwrap().into_inner();
+        let chunk = outbound.next().await.unwrap().unwrap();
+        assert_eq!(chunk.in_response_to_sequence, 3);
+        assert_eq!(chunk.steps[0].joint_positions[0], 0.2);
+        assert!(outbound.next().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn late_stream_is_silent() {
+        let (addr, _) = start_server().await;
+        let mut client = client(addr).await;
+        let request = Request::new(tokio_stream::iter([proto_observation("arm-01", 4, true)]));
+        let mut outbound = client.control(request).await.unwrap().into_inner();
+        assert!(outbound.next().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn service_builds() {
+        let app = App::new(test_config(), Arc::new(HoldPolicy::default()));
+        let _ = service(app);
+    }
+}

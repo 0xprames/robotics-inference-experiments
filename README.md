@@ -29,7 +29,7 @@ onboard policy.
 Rust 1.97.1. From the repo root:
 
 ```sh
-cargo run --release -- --bind 127.0.0.1:8080
+cargo run --release -- --bind 127.0.0.1:8080 --grpc-bind 127.0.0.1:50051
 ```
 
 Point generation at a loopback sidecar (required to be `127.0.0.1` / `localhost` / `::1`):
@@ -52,7 +52,8 @@ cargo test
 
 `POST /v1/act` accepts one observation JSON document and returns an action
 chunk, or **204** if the deadline has already passed, the sidecar timed out, or
-the sidecar is down. Silence is the fail-closed signal. Unknown fields
+the sidecar is down. `Control` on `--grpc-bind` is the same contract as a
+bidi stream: a late observation is silence, not a queued chunk. Unknown fields
 (including any `upstream` provider) are rejected. `--policy hold` copies current
 joint positions into a one-step chunk. `--policy http` forwards a batch to a
 loopback VLA; non-loopback URLs are rejected at startup.
@@ -63,14 +64,15 @@ observation bodies. A new `robot_id` past `--warmup-robots` is **503** until
 that p99 is at or under `--admit-p99-ms`. `/livez` stays up while the sidecar
 loads; `/readyz` is **503** until it answers.
 
-Streaming gRPC is sketched in
-`proto/cerebral/robot_inference/v1/control.proto`. HTTP is the first
-implementation of that contract.
+Streaming gRPC is `Control` in
+`proto/cerebral/robot_inference/v1/control.proto`. HTTP `POST /v1/act` is the
+same observation/chunk contract without a persistent stream.
 
 ## Status
 
 Fake: GR00T/π0/TensorRT weights, ROS2, RF schedule, enrollment. Real: deadline
 drop, windowed fleet batching, p50/p99, p99 admission gate, loopback-only HTTP
-sidecar, fail-closed 204, no upstream field.
+sidecar, streaming gRPC Control, fail-closed 204 / stream silence, no upstream
+field.
 
 See [`docs/mvp.md`](docs/mvp.md) and [`docs/threat-model.md`](docs/threat-model.md).

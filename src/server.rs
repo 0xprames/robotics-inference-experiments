@@ -11,43 +11,24 @@ use axum::{
 use chrono::Utc;
 use tracing::info;
 
-use crate::admission::{Admission, Decision};
-use crate::batcher::{ActOutcome, Batcher, SubmitError};
+use crate::admission::Decision;
+use crate::app::App;
+use crate::batcher::{ActOutcome, SubmitError};
 use crate::config::Config;
-use crate::metrics::Metrics;
 use crate::policy::{HoldPolicy, Policy, is_late};
 use crate::protocol::Observation;
 
 const MAX_REQUEST_BYTES: usize = 8 * 1024 * 1024;
-
-#[derive(Clone)]
-struct App {
-    batcher: Batcher,
-    metrics: Metrics,
-    admission: Admission,
-    policy: Arc<dyn Policy>,
-}
-
-impl App {
-    fn new(config: Config, policy: Arc<dyn Policy>) -> Self {
-        let metrics = Metrics::new();
-        let admission = Admission::new(config.clone(), metrics.clone());
-        let batcher = Batcher::spawn(config, Arc::clone(&policy), metrics.clone());
-        Self {
-            batcher,
-            metrics,
-            admission,
-            policy,
-        }
-    }
-}
 
 pub fn router(config: Config) -> Router {
     router_with_policy(config, Arc::new(HoldPolicy::default()))
 }
 
 pub fn router_with_policy(config: Config, policy: Arc<dyn Policy>) -> Router {
-    let app = App::new(config, policy);
+    router_from_app(App::new(config, policy))
+}
+
+pub fn router_from_app(app: App) -> Router {
     Router::new()
         .route("/livez", get(livez))
         .route("/readyz", get(readyz))

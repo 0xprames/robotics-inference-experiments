@@ -1,12 +1,14 @@
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
 use clap::{Parser, ValueEnum};
+use tokio::sync::Notify;
 use tracing::info;
 use tracing_subscriber::EnvFilter;
 
-use robot_inference::{Config, HoldPolicy, HttpPolicy, Policy};
+use robot_inference::{App, Config, HoldPolicy, HttpPolicy, Policy, router_from_app, serve_grpc};
 
 #[derive(Clone, Copy, Debug, Default, ValueEnum)]
 enum PolicyKind {
@@ -23,6 +25,8 @@ enum PolicyKind {
 struct Cli {
     #[arg(long, default_value = "127.0.0.1:8080")]
     bind: String,
+    #[arg(long, default_value = "127.0.0.1:50051")]
+    grpc_bind: String,
     /// Milliseconds to wait after the first observation in a tick.
     #[arg(long, default_value_t = 8)]
     batch_window_ms: u64,
@@ -75,26 +79,40 @@ async fn main() -> Result<()> {
             Arc::new(HttpPolicy::new(url).map_err(anyhow::Error::msg)?)
         }
     };
-    let listener = tokio::net::TcpListener::bind(&cli.bind)
+    let app = App::new(config, policy);
+    let http_listener = tokio::net::TcpListener::bind(&cli.bind)
         .await
         .with_context(|| format!("could not bind {}", cli.bind))?;
+    let grpc_addr: SocketAddr = cli
+        .grpc_bind
+        .parse()
+        .with_context(|| format!("invalid --grpc-bind {}", cli.grpc_bind))?;
+    let stop = Arc::new(Notify::new());
+    {
+        let stop = Arc::clone(&stop);
+        tokio::spawn(async move {
+            let _ = tokio::signal::ctrl_c().await;
+            stop.notify_waiters();
+        });
+    }
+    let stop_http = Arc::clone(&stop);
+    let stop_grpc = Arc::clone(&stop);
     info!(
         listen = %cli.bind,
+        grpc = %cli.grpc_bind,
         batch_window_ms = cli.batch_window_ms,
         max_batch = cli.max_batch,
         admit_p99_ms = cli.admit_p99_ms,
         policy = ?cli.policy,
         "robot-inference listening"
     );
-    axum::serve(
-        listener,
-        robot_inference::router_with_policy(config, policy),
-    )
-    .with_graceful_shutdown(shutdown())
-    .await
-    .context("HTTP server failed")
-}
-
-async fn shutdown() {
-    let _ = tokio::signal::ctrl_c().await;
+    tokio::select! {
+        result = axum::serve(http_listener, router_from_app(app.clone()))
+            .with_graceful_shutdown(async move { stop_http.notified().await }) => {
+            result.context("HTTP server failed")
+        }
+        result = serve_grpc(grpc_addr, app, async move { stop_grpc.notified().await }) => {
+            result.context("gRPC server failed")
+        }
+    }
 }
