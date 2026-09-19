@@ -403,4 +403,23 @@ mod tests {
             .await;
         assert_eq!(chunks[0].steps[0].joint_positions, vec![1.0]);
     }
+
+    #[tokio::test]
+    async fn hashed_artifact_pins_sidecar() {
+        let digest = crate::artifact_digest({
+            let path =
+                std::env::temp_dir().join(format!("robot-inference-engine-{}", std::process::id()));
+            std::fs::write(&path, b"vla-weights").unwrap();
+            path
+        })
+        .unwrap();
+        let leaked: &'static str = Box::leak(digest.clone().into_boxed_str());
+        let addr = sidecar_with(Some(leaked), 9.0).await;
+        let policy = HttpPolicy::pinned(&format!("http://{addr}/v1/infer"), Some(digest)).unwrap();
+        assert!(policy.ready().await);
+        let chunks = policy
+            .infer_batch(&[observation()], Duration::from_secs(1))
+            .await;
+        assert_eq!(chunks[0].steps[0].joint_positions, vec![9.0]);
+    }
 }

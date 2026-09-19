@@ -4,9 +4,18 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+
+def sha256_file(path: str) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(65536), b""):
+            digest.update(chunk)
+    return "sha256:" + digest.hexdigest()
 
 
 def hold_chunk(observation: dict) -> dict:
@@ -66,11 +75,12 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--bind", default="127.0.0.1:9000")
     parser.add_argument("--digest", default="hold")
+    parser.add_argument("--artifact", help="hash this file and advertise it as X-Policy-Digest")
     args = parser.parse_args()
-    Handler.digest = args.digest
+    Handler.digest = sha256_file(args.artifact) if args.artifact else args.digest
     host, port = args.bind.rsplit(":", 1)
     server = ThreadingHTTPServer((host, int(port)), Handler)
-    print(f"fake VLA on http://{args.bind}/v1/infer digest={args.digest}")
+    print(f"fake VLA on http://{args.bind}/v1/infer digest={Handler.digest}")
     server.serve_forever()
 
 

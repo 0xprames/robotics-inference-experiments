@@ -9,8 +9,8 @@ use tracing::info;
 use tracing_subscriber::EnvFilter;
 
 use robot_inference::{
-    App, Config, HoldPolicy, HttpPolicy, Policy, parse_site_http_url, router_from_app, serve_grpc,
-    spawn_reporter,
+    App, Config, HoldPolicy, HttpPolicy, Policy, parse_site_http_url, resolve_digest,
+    router_from_app, serve_grpc, spawn_reporter,
 };
 
 #[derive(Clone, Copy, Debug, Default, ValueEnum)]
@@ -63,6 +63,12 @@ struct Cli {
     /// Expected digest for `--policy-candidate-url`.
     #[arg(long)]
     policy_candidate_digest: Option<String>,
+    /// Local weights/engine file whose SHA-256 is the expected digest.
+    #[arg(long)]
+    policy_artifact: Option<std::path::PathBuf>,
+    /// Candidate artifact file. Rolls back if missing or digest-mismatched.
+    #[arg(long)]
+    policy_candidate_artifact: Option<std::path::PathBuf>,
     /// Outbound lifecycle reports only (loopback or RFC1918 HTTP).
     #[arg(long)]
     report_url: Option<String>,
@@ -79,13 +85,18 @@ async fn main() -> Result<()> {
         .init();
 
     let cli = Cli::parse();
-    if (cli.policy_digest.is_some() || cli.policy_candidate_url.is_some())
+    if (cli.policy_digest.is_some()
+        || cli.policy_candidate_url.is_some()
+        || cli.policy_artifact.is_some())
         && !matches!(cli.policy, PolicyKind::Http)
     {
-        bail!("--policy-digest and --policy-candidate-url require --policy http");
+        bail!("policy digest/artifact/candidate flags require --policy http");
     }
     if cli.policy_candidate_digest.is_some() && cli.policy_candidate_url.is_none() {
         bail!("--policy-candidate-digest requires --policy-candidate-url");
+    }
+    if cli.policy_candidate_artifact.is_some() && cli.policy_candidate_url.is_none() {
+        bail!("--policy-candidate-artifact requires --policy-candidate-url");
     }
     let config = Config {
         batch_window: Duration::from_millis(cli.batch_window_ms),
@@ -103,12 +114,22 @@ async fn main() -> Result<()> {
                 .policy_url
                 .as_deref()
                 .ok_or_else(|| anyhow::anyhow!("--policy-url is required with --policy http"))?;
+            let digest = resolve_digest(cli.policy_digest.clone(), cli.policy_artifact.as_deref())
+                .map_err(anyhow::Error::msg)?;
+            let candidate_digest = resolve_digest(
+                cli.policy_candidate_digest.clone(),
+                cli.policy_candidate_artifact.as_deref(),
+            )
+            .map_err(anyhow::Error::msg)?;
+            if let Some(digest) = digest.as_deref() {
+                info!(%digest, "pinned policy artifact");
+            }
             Arc::new(
                 HttpPolicy::with_candidate(
                     url,
-                    cli.policy_digest.clone(),
+                    digest,
                     cli.policy_candidate_url.as_deref(),
-                    cli.policy_candidate_digest.clone(),
+                    candidate_digest,
                 )
                 .map_err(anyhow::Error::msg)?,
             )

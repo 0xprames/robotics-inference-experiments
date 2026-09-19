@@ -27,9 +27,10 @@ A future control plane is not in the observation or action path.
 - Control-plane messages, if enabled, carry node identity and lifecycle state
   only — never cameras, joints, or chunks. `--report-url` is outbound HTTP to
   loopback or RFC1918 and uses `NodeReport`.
-- `--policy-digest` pins the sidecar; a mismatch is unavailability of System 2,
-  not a retry to another model. A `--policy-candidate-url` is also loopback-only
-  and rolls back to the current sidecar if it is not ready.
+- `--policy-digest` or SHA-256 of `--policy-artifact` pins the sidecar; a
+  mismatch is unavailability of System 2, not a retry to another model. A
+  `--policy-candidate-url` is also loopback-only and rolls back to the current
+  sidecar if it is not ready.
 - Logs include robot id, sequence, deadline outcome, and latency —
   never image bytes or joint trajectories.
 

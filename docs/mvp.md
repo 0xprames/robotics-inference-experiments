@@ -37,11 +37,12 @@ first robot immediately; further robots get 503 until chunk p99 is under
 - Digest-pinned policy artifacts, local rollback if a candidate is not ready.
 - Continue onboard System 1 while System 2 is disconnected.
 
-`--policy-digest` must match the sidecar `x-policy-digest` header or the node
-is not ready and drops chunks (onboard System 1). `--policy-candidate-url` is
-tried first when that sidecar is ready and digest-matched; otherwise the node
-stays on `--policy-url`. There is no cloud failover. `--report-url` dials out
-with `NodeReport` (node id, version, report id, state, consecutive failures)
+`--policy-digest` or `--policy-artifact` (SHA-256 of a local weights/engine
+file) must match the sidecar `x-policy-digest` header or the node is not ready
+and drops chunks (onboard System 1). `--policy-candidate-url` is tried first
+when that sidecar is ready and digest-matched; otherwise the node stays on
+`--policy-url`. There is no cloud failover. `--report-url` dials out with
+`NodeReport` (node id, version, report id, state, consecutive failures)
 and never cameras, joints, or actions. The node still does not listen for
 inbound management.
 
