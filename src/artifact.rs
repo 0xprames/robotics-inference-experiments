@@ -58,8 +58,12 @@ mod tests {
 
     fn temp_artifact(bytes: &[u8]) -> PathBuf {
         let path = std::env::temp_dir().join(format!(
-            "robot-inference-artifact-{}-{}",
+            "robot-inference-artifact-{}-{}-{}",
             std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
             bytes.len()
         ));
         fs::write(&path, bytes).unwrap();

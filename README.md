@@ -46,6 +46,8 @@ In another shell:
 ```sh
 python3 examples/send_observation.py
 python3 examples/send_observation.py --late
+python3 examples/robot_loop.py --beats 8
+python3 examples/robot_loop.py --beats 8 --pull-cable 4
 python3 examples/send_observation.py --robot-id arm-02
 curl -s http://127.0.0.1:8080/readyz
 curl -s http://127.0.0.1:8080/metrics
@@ -69,7 +71,9 @@ Observations that arrive in the same `--batch-window-ms` are inferred as one
 batch (one slot per robot). `/metrics` exposes p50/p99 of chunk latency with no
 observation bodies. A new `robot_id` past `--warmup-robots` is **503** until
 that p99 is at or under `--admit-p99-ms`. `/livez` stays up while the sidecar
-loads; `/readyz` is **503** until it answers.
+`examples/robot_loop.py` is the robot-side contract: a 200 applies the chunk;
+**204, timeout, or a dead link is System 1**. It does not retry another URL.
+`--pull-cable N` switches to a closed port after beat N.
 
 Streaming gRPC is `Control` in
 `proto/cerebral/robot_inference/v1/control.proto`. HTTP `POST /v1/act` is the
@@ -80,7 +84,7 @@ same observation/chunk contract without a persistent stream.
 Fake: GR00T/π0/TensorRT weights, ROS2, RF schedule. Real: deadline drop,
 windowed fleet batching, p50/p99, p99 admission gate, loopback-only HTTP
 sidecar, digest-pinned local artifacts, local candidate rollback, outbound
-NodeReport, streaming gRPC Control, fail-closed 204 / stream silence, no
-upstream field.
+NodeReport, streaming gRPC Control, robot loop fail-closed to System 1,
+fail-closed 204 / stream silence, no upstream field.
 
 See [`docs/mvp.md`](docs/mvp.md) and [`docs/threat-model.md`](docs/threat-model.md).
