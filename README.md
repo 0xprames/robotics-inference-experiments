@@ -59,7 +59,9 @@ bidi stream: a late observation is silence, not a queued chunk. Unknown fields
 joint positions into a one-step chunk. `--policy http` forwards a batch to a
 loopback VLA; non-loopback URLs are rejected at startup. `--policy-digest` pins
 the sidecar's `x-policy-digest`; a mismatch is not-ready and 204. Optional
-`--report-url` (loopback or RFC1918) POSTs `NodeReport` lifecycle fields only.
+`--policy-candidate-url` is used when that sidecar is ready; otherwise the
+node rolls back to `--policy-url`. Optional `--report-url` (loopback or
+RFC1918) POSTs `NodeReport` lifecycle fields only.
 
 Observations that arrive in the same `--batch-window-ms` are inferred as one
 batch (one slot per robot). `/metrics` exposes p50/p99 of chunk latency with no
@@ -75,7 +77,7 @@ same observation/chunk contract without a persistent stream.
 
 Fake: GR00T/π0/TensorRT weights, ROS2, RF schedule. Real: deadline drop,
 windowed fleet batching, p50/p99, p99 admission gate, loopback-only HTTP
-sidecar, digest pin, outbound NodeReport, streaming gRPC Control, fail-closed
-204 / stream silence, no upstream field.
+sidecar, digest pin, local candidate rollback, outbound NodeReport, streaming
+gRPC Control, fail-closed 204 / stream silence, no upstream field.
 
 See [`docs/mvp.md`](docs/mvp.md) and [`docs/threat-model.md`](docs/threat-model.md).

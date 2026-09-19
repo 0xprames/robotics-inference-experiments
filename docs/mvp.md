@@ -38,10 +38,12 @@ first robot immediately; further robots get 503 until chunk p99 is under
 - Continue onboard System 1 while System 2 is disconnected.
 
 `--policy-digest` must match the sidecar `x-policy-digest` header or the node
-is not ready and drops chunks (onboard System 1). `--report-url` dials out with
-`NodeReport` (node id, version, report id, state, consecutive failures) and
-never cameras, joints, or actions. The node still does not listen for inbound
-management.
+is not ready and drops chunks (onboard System 1). `--policy-candidate-url` is
+tried first when that sidecar is ready and digest-matched; otherwise the node
+stays on `--policy-url`. There is no cloud failover. `--report-url` dials out
+with `NodeReport` (node id, version, report id, state, consecutive failures)
+and never cameras, joints, or actions. The node still does not listen for
+inbound management.
 
 ## Non-goals for MVP
 

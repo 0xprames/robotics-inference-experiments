@@ -57,6 +57,12 @@ struct Cli {
     /// Expected `x-policy-digest` from the sidecar. Mismatch fails closed.
     #[arg(long)]
     policy_digest: Option<String>,
+    /// Loopback candidate sidecar. Used when ready; otherwise current.
+    #[arg(long)]
+    policy_candidate_url: Option<String>,
+    /// Expected digest for `--policy-candidate-url`.
+    #[arg(long)]
+    policy_candidate_digest: Option<String>,
     /// Outbound lifecycle reports only (loopback or RFC1918 HTTP).
     #[arg(long)]
     report_url: Option<String>,
@@ -73,8 +79,13 @@ async fn main() -> Result<()> {
         .init();
 
     let cli = Cli::parse();
-    if cli.policy_digest.is_some() && !matches!(cli.policy, PolicyKind::Http) {
-        bail!("--policy-digest requires --policy http");
+    if (cli.policy_digest.is_some() || cli.policy_candidate_url.is_some())
+        && !matches!(cli.policy, PolicyKind::Http)
+    {
+        bail!("--policy-digest and --policy-candidate-url require --policy http");
+    }
+    if cli.policy_candidate_digest.is_some() && cli.policy_candidate_url.is_none() {
+        bail!("--policy-candidate-digest requires --policy-candidate-url");
     }
     let config = Config {
         batch_window: Duration::from_millis(cli.batch_window_ms),
@@ -93,7 +104,13 @@ async fn main() -> Result<()> {
                 .as_deref()
                 .ok_or_else(|| anyhow::anyhow!("--policy-url is required with --policy http"))?;
             Arc::new(
-                HttpPolicy::pinned(url, cli.policy_digest.clone()).map_err(anyhow::Error::msg)?,
+                HttpPolicy::with_candidate(
+                    url,
+                    cli.policy_digest.clone(),
+                    cli.policy_candidate_url.as_deref(),
+                    cli.policy_candidate_digest.clone(),
+                )
+                .map_err(anyhow::Error::msg)?,
             )
         }
     };

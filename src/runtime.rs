@@ -12,28 +12,25 @@ use crate::protocol::{ActionChunk, InferRequest, InferResponse, Observation};
 #[derive(Clone, Debug)]
 pub struct HttpPolicy {
     client: Client,
+    current: Sidecar,
+    candidate: Option<Sidecar>,
+}
+
+#[derive(Clone, Debug)]
+struct Sidecar {
     infer_url: Url,
     ready_url: Url,
     expected_digest: Option<String>,
 }
 
-impl HttpPolicy {
-    pub fn new(raw_url: &str) -> Result<Self, String> {
-        Self::pinned(raw_url, None)
-    }
-
-    pub fn pinned(raw_url: &str, expected_digest: Option<String>) -> Result<Self, String> {
+impl Sidecar {
+    fn parse(raw_url: &str, expected_digest: Option<String>) -> Result<Self, String> {
         let infer_url = parse_loopback_http_url(raw_url)?;
         let mut ready_url = infer_url.clone();
         ready_url.set_path("/readyz");
         ready_url.set_query(None);
         ready_url.set_fragment(None);
-        let client = Client::builder()
-            .no_proxy()
-            .build()
-            .map_err(|error| error.to_string())?;
         Ok(Self {
-            client,
             infer_url,
             ready_url,
             expected_digest,
@@ -53,19 +50,58 @@ impl HttpPolicy {
     }
 }
 
-#[async_trait]
-impl Policy for HttpPolicy {
-    async fn infer_batch(
+impl HttpPolicy {
+    pub fn new(raw_url: &str) -> Result<Self, String> {
+        Self::pinned(raw_url, None)
+    }
+
+    pub fn pinned(raw_url: &str, expected_digest: Option<String>) -> Result<Self, String> {
+        Self::with_candidate(raw_url, expected_digest, None, None)
+    }
+
+    pub fn with_candidate(
+        current_url: &str,
+        current_digest: Option<String>,
+        candidate_url: Option<&str>,
+        candidate_digest: Option<String>,
+    ) -> Result<Self, String> {
+        let client = Client::builder()
+            .no_proxy()
+            .build()
+            .map_err(|error| error.to_string())?;
+        let candidate = match candidate_url {
+            Some(url) => Some(Sidecar::parse(url, candidate_digest)?),
+            None => None,
+        };
+        Ok(Self {
+            client,
+            current: Sidecar::parse(current_url, current_digest)?,
+            candidate,
+        })
+    }
+
+    async fn sidecar_ready(&self, sidecar: &Sidecar) -> bool {
+        match self
+            .client
+            .get(sidecar.ready_url.clone())
+            .timeout(Duration::from_millis(100))
+            .send()
+            .await
+        {
+            Ok(response) => response.status().is_success() && sidecar.digest_ok(response.headers()),
+            Err(_) => false,
+        }
+    }
+
+    async fn infer_on(
         &self,
+        sidecar: &Sidecar,
         observations: &[Observation],
         timeout: Duration,
     ) -> Vec<ActionChunk> {
-        if observations.is_empty() || timeout.is_zero() {
-            return Vec::new();
-        }
         let response = self
             .client
-            .post(self.infer_url.clone())
+            .post(sidecar.infer_url.clone())
             .timeout(timeout)
             .json(&InferRequest {
                 observations: observations.to_vec(),
@@ -74,7 +110,7 @@ impl Policy for HttpPolicy {
             .await;
         let parsed = match response {
             Ok(response) => {
-                if !self.digest_ok(response.headers()) {
+                if !sidecar.digest_ok(response.headers()) {
                     warn!("policy digest mismatch; dropping batch");
                     return Vec::new();
                 }
@@ -96,18 +132,40 @@ impl Policy for HttpPolicy {
             }
         }
     }
+}
+
+#[async_trait]
+impl Policy for HttpPolicy {
+    async fn infer_batch(
+        &self,
+        observations: &[Observation],
+        timeout: Duration,
+    ) -> Vec<ActionChunk> {
+        if observations.is_empty() || timeout.is_zero() {
+            return Vec::new();
+        }
+        if let Some(candidate) = &self.candidate {
+            if self.sidecar_ready(candidate).await {
+                let chunks = self.infer_on(candidate, observations, timeout).await;
+                if !chunks.is_empty() {
+                    return chunks;
+                }
+                warn!("candidate sidecar failed; rolling back to current");
+            }
+        }
+        if self.sidecar_ready(&self.current).await {
+            return self.infer_on(&self.current, observations, timeout).await;
+        }
+        Vec::new()
+    }
 
     async fn ready(&self) -> bool {
-        match self
-            .client
-            .get(self.ready_url.clone())
-            .timeout(Duration::from_millis(100))
-            .send()
-            .await
-        {
-            Ok(response) => response.status().is_success() && self.digest_ok(response.headers()),
-            Err(_) => false,
+        if let Some(candidate) = &self.candidate {
+            if self.sidecar_ready(candidate).await {
+                return true;
+            }
         }
+        self.sidecar_ready(&self.current).await
     }
 }
 
@@ -180,10 +238,14 @@ mod tests {
     }
 
     async fn sidecar_addr() -> SocketAddr {
-        sidecar_with_digest(None).await
+        sidecar_with(None, 9.0).await
     }
 
     async fn sidecar_with_digest(digest: Option<&'static str>) -> SocketAddr {
+        sidecar_with(digest, 9.0).await
+    }
+
+    async fn sidecar_with(digest: Option<&'static str>, joint: f32) -> SocketAddr {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move {
@@ -211,7 +273,7 @@ mod tests {
                                 .iter()
                                 .map(|observation| {
                                     let mut chunk = hold_chunk(observation);
-                                    chunk.steps[0].joint_positions = vec![9.0];
+                                    chunk.steps[0].joint_positions = vec![joint];
                                     chunk
                                 })
                                 .collect();
@@ -286,5 +348,59 @@ mod tests {
             .infer_batch(&[observation()], Duration::from_secs(1))
             .await;
         assert!(chunks.is_empty());
+    }
+
+    #[tokio::test]
+    async fn candidate_is_used_when_ready() {
+        let current = sidecar_with(Some("sha256:current"), 1.0).await;
+        let candidate = sidecar_with(Some("sha256:next"), 9.0).await;
+        let policy = HttpPolicy::with_candidate(
+            &format!("http://{current}/v1/infer"),
+            Some("sha256:current".into()),
+            Some(&format!("http://{candidate}/v1/infer")),
+            Some("sha256:next".into()),
+        )
+        .unwrap();
+        let chunks = policy
+            .infer_batch(&[observation()], Duration::from_secs(1))
+            .await;
+        assert_eq!(chunks[0].steps[0].joint_positions, vec![9.0]);
+    }
+
+    #[tokio::test]
+    async fn candidate_not_ready_rolls_back_to_current() {
+        let current = sidecar_with(Some("sha256:current"), 1.0).await;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let candidate = listener.local_addr().unwrap();
+        drop(listener);
+        let policy = HttpPolicy::with_candidate(
+            &format!("http://{current}/v1/infer"),
+            Some("sha256:current".into()),
+            Some(&format!("http://{candidate}/v1/infer")),
+            Some("sha256:next".into()),
+        )
+        .unwrap();
+        assert!(policy.ready().await);
+        let chunks = policy
+            .infer_batch(&[observation()], Duration::from_secs(1))
+            .await;
+        assert_eq!(chunks[0].steps[0].joint_positions, vec![1.0]);
+    }
+
+    #[tokio::test]
+    async fn candidate_digest_mismatch_rolls_back() {
+        let current = sidecar_with(Some("sha256:current"), 1.0).await;
+        let candidate = sidecar_with(Some("sha256:other"), 9.0).await;
+        let policy = HttpPolicy::with_candidate(
+            &format!("http://{current}/v1/infer"),
+            Some("sha256:current".into()),
+            Some(&format!("http://{candidate}/v1/infer")),
+            Some("sha256:next".into()),
+        )
+        .unwrap();
+        let chunks = policy
+            .infer_batch(&[observation()], Duration::from_secs(1))
+            .await;
+        assert_eq!(chunks[0].steps[0].joint_positions, vec![1.0]);
     }
 }
