@@ -2,13 +2,16 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::{Parser, ValueEnum};
 use tokio::sync::Notify;
 use tracing::info;
 use tracing_subscriber::EnvFilter;
 
-use robot_inference::{App, Config, HoldPolicy, HttpPolicy, Policy, router_from_app, serve_grpc};
+use robot_inference::{
+    App, Config, HoldPolicy, HttpPolicy, Policy, parse_site_http_url, router_from_app, serve_grpc,
+    spawn_reporter,
+};
 
 #[derive(Clone, Copy, Debug, Default, ValueEnum)]
 enum PolicyKind {
@@ -51,6 +54,16 @@ struct Cli {
     /// Loopback URL for `--policy http`, e.g. http://127.0.0.1:9000/v1/infer
     #[arg(long, required_if_eq("policy", "http"))]
     policy_url: Option<String>,
+    /// Expected `x-policy-digest` from the sidecar. Mismatch fails closed.
+    #[arg(long)]
+    policy_digest: Option<String>,
+    /// Outbound lifecycle reports only (loopback or RFC1918 HTTP).
+    #[arg(long)]
+    report_url: Option<String>,
+    #[arg(long, default_value = "robot-inference")]
+    node_id: String,
+    #[arg(long, default_value_t = 5000)]
+    report_interval_ms: u64,
 }
 
 #[tokio::main]
@@ -60,6 +73,9 @@ async fn main() -> Result<()> {
         .init();
 
     let cli = Cli::parse();
+    if cli.policy_digest.is_some() && !matches!(cli.policy, PolicyKind::Http) {
+        bail!("--policy-digest requires --policy http");
+    }
     let config = Config {
         batch_window: Duration::from_millis(cli.batch_window_ms),
         max_batch: cli.max_batch,
@@ -76,10 +92,22 @@ async fn main() -> Result<()> {
                 .policy_url
                 .as_deref()
                 .ok_or_else(|| anyhow::anyhow!("--policy-url is required with --policy http"))?;
-            Arc::new(HttpPolicy::new(url).map_err(anyhow::Error::msg)?)
+            Arc::new(
+                HttpPolicy::pinned(url, cli.policy_digest.clone()).map_err(anyhow::Error::msg)?,
+            )
         }
     };
     let app = App::new(config, policy);
+    if let Some(report_url) = cli.report_url.as_deref() {
+        let url = parse_site_http_url(report_url).map_err(anyhow::Error::msg)?;
+        spawn_reporter(
+            url,
+            cli.node_id.clone(),
+            env!("CARGO_PKG_VERSION").into(),
+            Duration::from_millis(cli.report_interval_ms),
+            app.clone(),
+        );
+    }
     let http_listener = tokio::net::TcpListener::bind(&cli.bind)
         .await
         .with_context(|| format!("could not bind {}", cli.bind))?;
@@ -104,6 +132,7 @@ async fn main() -> Result<()> {
         max_batch = cli.max_batch,
         admit_p99_ms = cli.admit_p99_ms,
         policy = ?cli.policy,
+        node_id = %cli.node_id,
         "robot-inference listening"
     );
     tokio::select! {

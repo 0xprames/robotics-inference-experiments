@@ -123,15 +123,20 @@ async fn dispatch(
         .into_iter()
         .map(|chunk| (chunk.robot_id.clone(), chunk))
         .collect();
+    let mut served = 0_usize;
     for pending in ready {
         match by_robot.remove(&pending.observation.robot_id) {
             Some(chunk) => {
+                served += 1;
                 let latency = pending.received_at.elapsed();
                 metrics.record_serve(latency);
                 let _ = pending.respond.send(ActOutcome::Chunk(chunk));
             }
             None => reply_late(pending, metrics),
         }
+    }
+    if served == 0 {
+        metrics.record_failure();
     }
 }
 

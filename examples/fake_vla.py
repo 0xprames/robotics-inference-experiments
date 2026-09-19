@@ -25,8 +25,14 @@ def hold_chunk(observation: dict) -> dict:
 
 
 class Handler(BaseHTTPRequestHandler):
+    digest = "hold"
+
     def log_message(self, format: str, *args) -> None:
         return
+
+    def _send_digest(self) -> None:
+        if self.digest:
+            self.send_header("X-Policy-Digest", self.digest)
 
     def do_GET(self) -> None:
         if self.path != "/readyz":
@@ -36,6 +42,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/plain")
         self.send_header("Content-Length", str(len(body)))
+        self._send_digest()
         self.end_headers()
         self.wfile.write(body)
 
@@ -50,6 +57,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
+        self._send_digest()
         self.end_headers()
         self.wfile.write(body)
 
@@ -57,10 +65,12 @@ class Handler(BaseHTTPRequestHandler):
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--bind", default="127.0.0.1:9000")
+    parser.add_argument("--digest", default="hold")
     args = parser.parse_args()
+    Handler.digest = args.digest
     host, port = args.bind.rsplit(":", 1)
     server = ThreadingHTTPServer((host, int(port)), Handler)
-    print(f"fake VLA on http://{args.bind}/v1/infer")
+    print(f"fake VLA on http://{args.bind}/v1/infer digest={args.digest}")
     server.serve_forever()
 
 

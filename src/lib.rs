@@ -6,6 +6,7 @@ mod grpc;
 mod metrics;
 mod policy;
 mod protocol;
+mod report;
 mod runtime;
 mod server;
 
@@ -14,5 +15,6 @@ pub use config::Config;
 pub use grpc::serve_grpc;
 pub use policy::{HoldPolicy, Policy, hold_chunk, is_late};
 pub use protocol::{ActionChunk, Observation};
+pub use report::{NodeReport, parse_site_http_url, spawn_reporter};
 pub use runtime::{HttpPolicy, parse_loopback_http_url};
 pub use server::{router, router_from_app, router_with_policy};

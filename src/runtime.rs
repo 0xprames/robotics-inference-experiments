@@ -14,10 +14,15 @@ pub struct HttpPolicy {
     client: Client,
     infer_url: Url,
     ready_url: Url,
+    expected_digest: Option<String>,
 }
 
 impl HttpPolicy {
     pub fn new(raw_url: &str) -> Result<Self, String> {
+        Self::pinned(raw_url, None)
+    }
+
+    pub fn pinned(raw_url: &str, expected_digest: Option<String>) -> Result<Self, String> {
         let infer_url = parse_loopback_http_url(raw_url)?;
         let mut ready_url = infer_url.clone();
         ready_url.set_path("/readyz");
@@ -31,7 +36,20 @@ impl HttpPolicy {
             client,
             infer_url,
             ready_url,
+            expected_digest,
         })
+    }
+
+    fn digest_ok(&self, headers: &reqwest::header::HeaderMap) -> bool {
+        match &self.expected_digest {
+            None => true,
+            Some(expected) => {
+                headers
+                    .get("x-policy-digest")
+                    .and_then(|value| value.to_str().ok())
+                    == Some(expected.as_str())
+            }
+        }
     }
 }
 
@@ -55,7 +73,13 @@ impl Policy for HttpPolicy {
             .send()
             .await;
         let parsed = match response {
-            Ok(response) => response.error_for_status(),
+            Ok(response) => {
+                if !self.digest_ok(response.headers()) {
+                    warn!("policy digest mismatch; dropping batch");
+                    return Vec::new();
+                }
+                response.error_for_status()
+            }
             Err(error) => Err(error),
         };
         match parsed {
@@ -74,13 +98,16 @@ impl Policy for HttpPolicy {
     }
 
     async fn ready(&self) -> bool {
-        self.client
+        match self
+            .client
             .get(self.ready_url.clone())
             .timeout(Duration::from_millis(100))
             .send()
             .await
-            .map(|response| response.status().is_success())
-            .unwrap_or(false)
+        {
+            Ok(response) => response.status().is_success() && self.digest_ok(response.headers()),
+            Err(_) => false,
+        }
     }
 }
 
@@ -153,16 +180,32 @@ mod tests {
     }
 
     async fn sidecar_addr() -> SocketAddr {
+        sidecar_with_digest(None).await
+    }
+
+    async fn sidecar_with_digest(digest: Option<&'static str>) -> SocketAddr {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move {
             axum::serve(
                 listener,
                 Router::new()
-                    .route("/readyz", get(|| async { "ok\n" }))
+                    .route(
+                        "/readyz",
+                        get(move || async move {
+                            let mut headers = axum::http::HeaderMap::new();
+                            if let Some(digest) = digest {
+                                headers.insert(
+                                    "x-policy-digest",
+                                    axum::http::HeaderValue::from_static(digest),
+                                );
+                            }
+                            (headers, "ok\n")
+                        }),
+                    )
                     .route(
                         "/v1/infer",
-                        post(|Json(request): Json<InferRequest>| async move {
+                        post(move |Json(request): Json<InferRequest>| async move {
                             let chunks = request
                                 .observations
                                 .iter()
@@ -172,7 +215,14 @@ mod tests {
                                     chunk
                                 })
                                 .collect();
-                            Json(InferResponse { chunks })
+                            let mut headers = axum::http::HeaderMap::new();
+                            if let Some(digest) = digest {
+                                headers.insert(
+                                    "x-policy-digest",
+                                    axum::http::HeaderValue::from_static(digest),
+                                );
+                            }
+                            (headers, Json(InferResponse { chunks }))
                         }),
                     ),
             )
@@ -204,6 +254,36 @@ mod tests {
         assert!(!policy.ready().await);
         let chunks = policy
             .infer_batch(&observations, Duration::from_millis(50))
+            .await;
+        assert!(chunks.is_empty());
+    }
+
+    #[tokio::test]
+    async fn matching_digest_is_ready() {
+        let addr = sidecar_with_digest(Some("sha256:abc")).await;
+        let policy = HttpPolicy::pinned(
+            &format!("http://{addr}/v1/infer"),
+            Some("sha256:abc".into()),
+        )
+        .unwrap();
+        assert!(policy.ready().await);
+        let chunks = policy
+            .infer_batch(&[observation()], Duration::from_secs(1))
+            .await;
+        assert_eq!(chunks[0].steps[0].joint_positions, vec![9.0]);
+    }
+
+    #[tokio::test]
+    async fn mismatched_digest_fails_closed() {
+        let addr = sidecar_with_digest(Some("sha256:abc")).await;
+        let policy = HttpPolicy::pinned(
+            &format!("http://{addr}/v1/infer"),
+            Some("sha256:other".into()),
+        )
+        .unwrap();
+        assert!(!policy.ready().await);
+        let chunks = policy
+            .infer_batch(&[observation()], Duration::from_secs(1))
             .await;
         assert!(chunks.is_empty());
     }

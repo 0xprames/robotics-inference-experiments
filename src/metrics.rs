@@ -18,6 +18,7 @@ struct Inner {
     superseded: u64,
     batches: u64,
     last_batch_size: u64,
+    consecutive_failures: u32,
 }
 
 impl Metrics {
@@ -32,6 +33,7 @@ impl Metrics {
         }
         inner.latencies_us.push_back(latency.as_micros() as u64);
         inner.served += 1;
+        inner.consecutive_failures = 0;
     }
 
     pub fn record_drop(&self) {
@@ -46,6 +48,18 @@ impl Metrics {
         let mut inner = self.inner.lock().expect("metrics lock");
         inner.batches += 1;
         inner.last_batch_size = size as u64;
+    }
+
+    pub fn record_failure(&self) {
+        let mut inner = self.inner.lock().expect("metrics lock");
+        inner.consecutive_failures = inner.consecutive_failures.saturating_add(1);
+    }
+
+    pub fn consecutive_failures(&self) -> u32 {
+        self.inner
+            .lock()
+            .expect("metrics lock")
+            .consecutive_failures
     }
 
     pub fn sample_count(&self) -> usize {
@@ -64,6 +78,7 @@ impl Metrics {
             superseded: inner.superseded,
             batches: inner.batches,
             last_batch_size: inner.last_batch_size,
+            consecutive_failures: inner.consecutive_failures,
             sample_count: inner.latencies_us.len() as u64,
             p50_us: quantile(&inner.latencies_us, 0.50),
             p99_us: quantile(&inner.latencies_us, 0.99),
@@ -102,6 +117,9 @@ robot_inference_batches_total {batches}
 # HELP robot_inference_last_batch_size Robots in the most recent policy batch.
 # TYPE robot_inference_last_batch_size gauge
 robot_inference_last_batch_size {batch_size}
+# HELP robot_inference_consecutive_failures Policy batches that returned no chunk.
+# TYPE robot_inference_consecutive_failures gauge
+robot_inference_consecutive_failures {failures}
 # HELP robot_inference_admitted_robots Robots currently allowed onto this GPU.
 # TYPE robot_inference_admitted_robots gauge
 robot_inference_admitted_robots {admitted}
@@ -112,6 +130,7 @@ robot_inference_admitted_robots {admitted}
             superseded = snap.superseded,
             batches = snap.batches,
             batch_size = snap.last_batch_size,
+            failures = snap.consecutive_failures,
             admitted = admitted_robots,
         )
     }
@@ -129,6 +148,7 @@ pub struct Snapshot {
     pub superseded: u64,
     pub batches: u64,
     pub last_batch_size: u64,
+    pub consecutive_failures: u32,
     pub sample_count: u64,
     pub p50_us: Option<u64>,
     pub p99_us: Option<u64>,
@@ -171,5 +191,15 @@ mod tests {
         assert!(!text.contains("jpeg"));
         assert!(!text.contains("joint"));
         assert!(!text.contains("arm-"));
+    }
+
+    #[test]
+    fn consecutive_failures_reset_on_serve() {
+        let metrics = Metrics::new();
+        metrics.record_failure();
+        metrics.record_failure();
+        assert_eq!(metrics.consecutive_failures(), 2);
+        metrics.record_serve(Duration::from_micros(1));
+        assert_eq!(metrics.consecutive_failures(), 0);
     }
 }

@@ -24,8 +24,11 @@ A future control plane is not in the observation or action path.
   on that client, so factory frames cannot be steered off-box by `HTTP_PROXY`.
 - A late action chunk is dropped, never queued onto the next beat.
 - Missing a deadline is unavailability of System 2, not a retry to a hosted model.
-- Control-plane messages, if enabled later, carry node identity and
-  lifecycle state only — never cameras, joints, or chunks.
+- Control-plane messages, if enabled, carry node identity and lifecycle state
+  only — never cameras, joints, or chunks. `--report-url` is outbound HTTP to
+  loopback or RFC1918 and uses `NodeReport`.
+- `--policy-digest` pins the sidecar; a mismatch is unavailability of System 2,
+  not a retry to another model.
 - Logs include robot id, sequence, deadline outcome, and latency —
   never image bytes or joint trajectories.
 
