@@ -16,7 +16,8 @@ camera frames, joints, or actions.
 - Speak a documented protocol (proto + HTTP), not chat completions.
 - Keep liveness up while the policy is loading; readiness fails closed.
 - Demonstrate cable-pull: missing chunks do not crash the client contract.
-- No configuration field for a hosted vision or policy API.
+- No configuration field for a hosted vision or policy API. `--policy http`
+  only accepts loopback URLs; a down or slow sidecar is 204, never a cloud retry.
 
 ## Milestone 2: fleet on one GPU
 

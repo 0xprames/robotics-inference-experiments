@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use async_trait::async_trait;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 
 use crate::protocol::{ActionChunk, ActionStep, Observation};
@@ -26,9 +27,17 @@ pub fn hold_chunk(observation: &Observation) -> ActionChunk {
     }
 }
 
-/// One batched forward. The hold policy copies joints; a VLA replaces this.
+/// One batched forward. The hold policy copies joints; a VLA sidecar replaces this.
+#[async_trait]
 pub trait Policy: Send + Sync + 'static {
-    fn infer_batch(&self, observations: &[Observation]) -> Vec<ActionChunk>;
+    async fn infer_batch(
+        &self,
+        observations: &[Observation],
+        timeout: Duration,
+    ) -> Vec<ActionChunk>;
+    async fn ready(&self) -> bool {
+        true
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -37,10 +46,18 @@ pub struct HoldPolicy {
     pub delay: Duration,
 }
 
+#[async_trait]
 impl Policy for HoldPolicy {
-    fn infer_batch(&self, observations: &[Observation]) -> Vec<ActionChunk> {
+    async fn infer_batch(
+        &self,
+        observations: &[Observation],
+        timeout: Duration,
+    ) -> Vec<ActionChunk> {
+        if self.delay > timeout {
+            return Vec::new();
+        }
         if !self.delay.is_zero() {
-            std::thread::sleep(self.delay);
+            tokio::time::sleep(self.delay).await;
         }
         observations.iter().map(hold_chunk).collect()
     }

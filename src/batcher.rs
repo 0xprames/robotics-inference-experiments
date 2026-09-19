@@ -72,11 +72,16 @@ async fn run(
                 Err(_) => break,
             }
         }
-        dispatch(batch, &policy, &metrics).await;
+        dispatch(batch, &policy, &metrics, config.policy_timeout).await;
     }
 }
 
-async fn dispatch(batch: Vec<Pending>, policy: &Arc<dyn Policy>, metrics: &Metrics) {
+async fn dispatch(
+    batch: Vec<Pending>,
+    policy: &Arc<dyn Policy>,
+    metrics: &Metrics,
+    policy_timeout: std::time::Duration,
+) {
     let coalesced = coalesce(batch, metrics);
     let now = Utc::now();
     let mut ready = Vec::new();
@@ -94,25 +99,32 @@ async fn dispatch(batch: Vec<Pending>, policy: &Arc<dyn Policy>, metrics: &Metri
     metrics.record_batch(ready.len());
     info!(robots = ready.len(), "batch");
 
+    let timeout = ready
+        .iter()
+        .filter_map(|pending| {
+            pending
+                .observation
+                .deadline_at
+                .signed_duration_since(now)
+                .to_std()
+                .ok()
+        })
+        .min()
+        .unwrap_or(std::time::Duration::ZERO)
+        .min(policy_timeout);
+
     let observations: Vec<Observation> = ready
         .iter()
         .map(|pending| pending.observation.clone())
         .collect();
-    let policy = Arc::clone(policy);
-    let chunks = match tokio::task::spawn_blocking(move || policy.infer_batch(&observations)).await
-    {
-        Ok(chunks) => chunks,
-        Err(_) => {
-            for pending in ready {
-                reply_late(pending, metrics);
-            }
-            return;
-        }
-    };
+    let chunks = policy.infer_batch(&observations, timeout).await;
 
-    let mut chunks = chunks.into_iter();
+    let mut by_robot: HashMap<String, ActionChunk> = chunks
+        .into_iter()
+        .map(|chunk| (chunk.robot_id.clone(), chunk))
+        .collect();
     for pending in ready {
-        match chunks.next() {
+        match by_robot.remove(&pending.observation.robot_id) {
             Some(chunk) => {
                 let latency = pending.received_at.elapsed();
                 metrics.record_serve(latency);

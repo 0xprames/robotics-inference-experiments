@@ -25,17 +25,19 @@ struct App {
     batcher: Batcher,
     metrics: Metrics,
     admission: Admission,
+    policy: Arc<dyn Policy>,
 }
 
 impl App {
     fn new(config: Config, policy: Arc<dyn Policy>) -> Self {
         let metrics = Metrics::new();
         let admission = Admission::new(config.clone(), metrics.clone());
-        let batcher = Batcher::spawn(config, policy, metrics.clone());
+        let batcher = Batcher::spawn(config, Arc::clone(&policy), metrics.clone());
         Self {
             batcher,
             metrics,
             admission,
+            policy,
         }
     }
 }
@@ -60,8 +62,12 @@ async fn livez() -> impl IntoResponse {
     (StatusCode::OK, "ok\n")
 }
 
-async fn readyz() -> impl IntoResponse {
-    (StatusCode::OK, "ok\n")
+async fn readyz(State(app): State<App>) -> impl IntoResponse {
+    if app.policy.ready().await {
+        (StatusCode::OK, "ok\n").into_response()
+    } else {
+        (StatusCode::SERVICE_UNAVAILABLE, "not ready\n").into_response()
+    }
 }
 
 async fn metrics(State(app): State<App>) -> impl IntoResponse {
@@ -180,6 +186,7 @@ mod tests {
             min_samples: 0,
             warmup_robots: 8,
             queue_depth: 32,
+            policy_timeout: Duration::from_millis(200),
         }
     }
 
@@ -313,5 +320,126 @@ mod tests {
 
         let (status, _) = post_act_on(app, on_time_observation("arm-01", 2)).await;
         assert_eq!(status, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn readyz_is_ok_for_hold_policy() {
+        let response = router(test_config())
+            .oneshot(
+                Request::builder()
+                    .uri("/readyz")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn slow_policy_over_budget_is_dropped() {
+        let slow = HoldPolicy {
+            delay: Duration::from_millis(50),
+        };
+        let app = router_with_policy(
+            Config {
+                policy_timeout: Duration::from_millis(5),
+                batch_window: Duration::from_millis(1),
+                ..test_config()
+            },
+            Arc::new(slow),
+        );
+        let (status, body) = post_act_on(app, on_time_observation("arm-01", 1)).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert!(body.is_empty());
+    }
+
+    #[tokio::test]
+    async fn http_sidecar_feeds_chunks() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(
+                listener,
+                axum::Router::new()
+                    .route("/readyz", axum::routing::get(|| async { "ok\n" }))
+                    .route(
+                        "/v1/infer",
+                        axum::routing::post(
+                            |axum::Json(request): axum::Json<crate::protocol::InferRequest>| async move {
+                                let chunks = request
+                                    .observations
+                                    .iter()
+                                    .map(|observation| {
+                                        let mut chunk = crate::policy::hold_chunk(observation);
+                                        chunk.steps[0].joint_positions = vec![9.0];
+                                        chunk
+                                    })
+                                    .collect();
+                                axum::Json(crate::protocol::InferResponse { chunks })
+                            },
+                        ),
+                    ),
+            )
+            .await
+            .unwrap();
+        });
+        let policy = crate::HttpPolicy::new(&format!("http://{addr}/v1/infer")).unwrap();
+        let app = router_with_policy(test_config(), Arc::new(policy));
+        let ready = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/readyz")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ready.status(), StatusCode::OK);
+        let (status, body) = post_act_on(app, on_time_observation("arm-01", 3)).await;
+        assert_eq!(status, StatusCode::OK);
+        let chunk: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(chunk["steps"][0]["joint_positions"][0], 9.0);
+    }
+
+    #[tokio::test]
+    async fn missing_sidecar_fails_ready_and_drops_act() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(listener);
+        let policy = crate::HttpPolicy::new(&format!("http://{addr}/v1/infer")).unwrap();
+        let app = router_with_policy(
+            Config {
+                policy_timeout: Duration::from_millis(30),
+                ..test_config()
+            },
+            Arc::new(policy),
+        );
+        let ready = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/readyz")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ready.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let live = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/livez")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(live.status(), StatusCode::OK);
+        let (status, body) = post_act_on(app, on_time_observation("arm-01", 1)).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert!(body.is_empty());
     }
 }

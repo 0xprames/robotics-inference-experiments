@@ -40,6 +40,7 @@ pub struct Proprioception {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct ActionChunk {
     pub robot_id: String,
     pub in_response_to_sequence: u64,
@@ -48,6 +49,19 @@ pub struct ActionChunk {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct InferRequest {
+    pub observations: Vec<Observation>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct InferResponse {
+    pub chunks: Vec<ActionChunk>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct ActionStep {
     pub joint_positions: Vec<f32>,
     pub duration_ms: u32,

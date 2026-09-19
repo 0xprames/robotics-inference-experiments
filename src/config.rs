@@ -15,6 +15,8 @@ pub struct Config {
     pub warmup_robots: usize,
     /// In-flight observations the node will queue.
     pub queue_depth: usize,
+    /// Cap on sidecar / policy time for a batch (also clamped to the earliest deadline).
+    pub policy_timeout: Duration,
 }
 
 impl Default for Config {
@@ -26,6 +28,7 @@ impl Default for Config {
             min_samples: 16,
             warmup_robots: 1,
             queue_depth: 256,
+            policy_timeout: Duration::from_millis(40),
         }
     }
 }
