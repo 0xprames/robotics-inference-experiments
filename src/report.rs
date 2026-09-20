@@ -19,15 +19,24 @@ pub struct NodeReport {
     pub consecutive_failures: u32,
 }
 
+/// PEM bundle for outbound mTLS. Observations are never part of this path.
+#[derive(Clone, Debug)]
+pub struct ReportTls {
+    pub ca_pem: Vec<u8>,
+    pub cert_pem: Vec<u8>,
+    pub key_pem: Vec<u8>,
+}
+
 pub fn spawn_reporter(
     report_url: Url,
     node_id: String,
     node_version: String,
     interval: Duration,
     app: App,
+    tls: Option<ReportTls>,
 ) {
     tokio::spawn(async move {
-        let client = match Client::builder().no_proxy().build() {
+        let client = match report_client(report_url.scheme(), tls.as_ref()) {
             Ok(client) => client,
             Err(error) => {
                 warn!(error = %error, "could not build report client");
@@ -73,11 +82,34 @@ pub fn spawn_reporter(
     });
 }
 
-/// Site management URL: loopback or RFC1918 HTTP, never a public hostname.
+pub fn report_client(scheme: &str, tls: Option<&ReportTls>) -> Result<Client, String> {
+    let mut builder = Client::builder().no_proxy().tls_built_in_root_certs(false);
+    if scheme == "https" {
+        let tls = tls.ok_or_else(|| {
+            "https --report-url requires --report-tls-ca, --report-tls-cert, and --report-tls-key"
+                .to_string()
+        })?;
+        builder = builder
+            .add_root_certificate(
+                reqwest::Certificate::from_pem(&tls.ca_pem).map_err(|error| error.to_string())?,
+            )
+            .identity({
+                let mut pem = tls.cert_pem.clone();
+                pem.extend_from_slice(b"\n");
+                pem.extend_from_slice(&tls.key_pem);
+                reqwest::Identity::from_pem(&pem).map_err(|error| error.to_string())?
+            });
+    } else if tls.is_some() {
+        return Err("report TLS files require an https --report-url".into());
+    }
+    builder.build().map_err(|error| error.to_string())
+}
+
+/// Site management URL: loopback or RFC1918 HTTP(S), never a public hostname.
 pub fn parse_site_http_url(raw: &str) -> Result<Url, String> {
     let url = Url::parse(raw).map_err(|error| error.to_string())?;
-    if url.scheme() != "http" {
-        return Err("report URL must be http on the site".into());
+    if url.scheme() != "http" && url.scheme() != "https" {
+        return Err("report URL must be http or https on the site".into());
     }
     if !url.username().is_empty() || url.password().is_some() {
         return Err("report URL must not include credentials".into());
@@ -95,7 +127,7 @@ pub fn parse_site_http_url(raw: &str) -> Result<Url, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{NodeReport, parse_site_http_url, spawn_reporter};
+    use super::{NodeReport, ReportTls, parse_site_http_url, report_client, spawn_reporter};
     use crate::app::App;
     use crate::config::Config;
     use crate::policy::HoldPolicy;
@@ -136,8 +168,11 @@ mod tests {
         assert!(parse_site_http_url("http://127.0.0.1:9/v1/report").is_ok());
         assert!(parse_site_http_url("http://10.0.0.5:9/v1/report").is_ok());
         assert!(parse_site_http_url("http://192.168.1.2:9/v1/report").is_ok());
+        assert!(parse_site_http_url("https://127.0.0.1:9/v1/report").is_ok());
+        assert!(parse_site_http_url("https://10.0.0.5:9/v1/report").is_ok());
         assert!(parse_site_http_url("http://8.8.8.8/v1/report").is_err());
         assert!(parse_site_http_url("https://control.example/v1/report").is_err());
+        assert!(parse_site_http_url("https://api.openai.com/v1/report").is_err());
         assert!(parse_site_http_url("http://api.openai.com/v1/report").is_err());
     }
 
@@ -173,6 +208,7 @@ mod tests {
             "0.1.0".into(),
             Duration::from_millis(40),
             app,
+            None,
         );
         let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
         let body = loop {
@@ -189,6 +225,137 @@ mod tests {
         assert_eq!(report.state, "ready");
         assert!(body.get("cameras").is_none());
         assert!(body.get("jpeg").is_none());
+        assert!(!body.to_string().contains("joint"));
+    }
+
+    #[test]
+    fn https_without_mtls_bundle_fails_closed() {
+        assert!(report_client("https", None).is_err());
+        assert!(report_client("http", None).is_ok());
+    }
+
+    fn mint_site_certs() -> (ReportTls, rustls::ServerConfig) {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let mut ca_params = rcgen::CertificateParams::default();
+        ca_params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        ca_params
+            .distinguished_name
+            .push(rcgen::DnType::CommonName, "site-ca");
+        let ca_key = rcgen::KeyPair::generate().unwrap();
+        let ca_cert = ca_params.self_signed(&ca_key).unwrap();
+
+        let mut server_params =
+            rcgen::CertificateParams::new(vec!["localhost".into(), "127.0.0.1".into()]).unwrap();
+        server_params
+            .distinguished_name
+            .push(rcgen::DnType::CommonName, "report-server");
+        let server_key = rcgen::KeyPair::generate().unwrap();
+        let server_cert = server_params
+            .signed_by(&server_key, &ca_cert, &ca_key)
+            .unwrap();
+
+        let mut client_params =
+            rcgen::CertificateParams::new(vec!["robot-inference".into()]).unwrap();
+        client_params
+            .distinguished_name
+            .push(rcgen::DnType::CommonName, "robot-inference");
+        let client_key = rcgen::KeyPair::generate().unwrap();
+        let client_cert = client_params
+            .signed_by(&client_key, &ca_cert, &ca_key)
+            .unwrap();
+
+        let mut roots = rustls::RootCertStore::empty();
+        roots
+            .add(rustls::pki_types::CertificateDer::from(
+                ca_cert.der().to_vec(),
+            ))
+            .unwrap();
+        let verifier = rustls::server::WebPkiClientVerifier::builder(std::sync::Arc::new(roots))
+            .build()
+            .unwrap();
+        let server_config = rustls::ServerConfig::builder()
+            .with_client_cert_verifier(verifier)
+            .with_single_cert(
+                vec![rustls::pki_types::CertificateDer::from(
+                    server_cert.der().to_vec(),
+                )],
+                rustls::pki_types::PrivateKeyDer::Pkcs8(
+                    rustls::pki_types::PrivatePkcs8KeyDer::from(server_key.serialize_der()),
+                ),
+            )
+            .unwrap();
+
+        let tls = ReportTls {
+            ca_pem: ca_cert.pem().into_bytes(),
+            cert_pem: client_cert.pem().into_bytes(),
+            key_pem: client_key.serialize_pem().into_bytes(),
+        };
+        (tls, server_config)
+    }
+
+    #[tokio::test]
+    async fn mtls_reporter_posts_lifecycle_only() {
+        let inbox: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+        let (tls, server_config) = mint_site_certs();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let acceptor = tokio_rustls::TlsAcceptor::from(std::sync::Arc::new(server_config));
+        let inbox_server = Arc::clone(&inbox);
+        tokio::spawn(async move {
+            loop {
+                let Ok((stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let acceptor = acceptor.clone();
+                let inbox_server = Arc::clone(&inbox_server);
+                tokio::spawn(async move {
+                    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                    let Ok(mut tls_stream) = acceptor.accept(stream).await else {
+                        return;
+                    };
+                    let mut buf = vec![0_u8; 16_384];
+                    let Ok(n) = tls_stream.read(&mut buf).await else {
+                        return;
+                    };
+                    let text = String::from_utf8_lossy(&buf[..n]);
+                    if let Some(index) = text.find("\r\n\r\n") {
+                        if let Ok(body) =
+                            serde_json::from_slice::<Value>(text[index + 4..].as_bytes())
+                        {
+                            inbox_server.lock().expect("inbox").push(body);
+                        }
+                    }
+                    let _ = tls_stream
+                        .write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        )
+                        .await;
+                });
+            }
+        });
+        let app = App::new(Config::default(), Arc::new(HoldPolicy::default()));
+        let url = format!("https://localhost:{}/v1/report", addr.port());
+        spawn_reporter(
+            parse_site_http_url(&url).unwrap(),
+            "cell-1".into(),
+            "0.1.0".into(),
+            Duration::from_millis(40),
+            app,
+            Some(tls),
+        );
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        let body = loop {
+            if let Some(body) = inbox.lock().expect("inbox").first().cloned() {
+                break body;
+            }
+            if tokio::time::Instant::now() > deadline {
+                panic!("no mTLS report received");
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        };
+        let report: NodeReport = serde_json::from_value(body.clone()).unwrap();
+        assert_eq!(report.node_id, "cell-1");
+        assert!(body.get("cameras").is_none());
         assert!(!body.to_string().contains("joint"));
     }
 }

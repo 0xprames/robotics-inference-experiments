@@ -43,8 +43,9 @@ and drops chunks (onboard System 1). `--policy-candidate-url` is tried first
 when that sidecar is ready and digest-matched; otherwise the node stays on
 `--policy-url`. There is no cloud failover. `--report-url` dials out with
 `NodeReport` (node id, version, report id, state, consecutive failures)
-and never cameras, joints, or actions. The node still does not listen for
-inbound management.
+and never cameras, joints, or actions. HTTPS `--report-url` requires
+`--report-tls-ca`, `--report-tls-cert`, and `--report-tls-key`. The node still
+does not listen for inbound management.
 
 ## Non-goals for MVP
 

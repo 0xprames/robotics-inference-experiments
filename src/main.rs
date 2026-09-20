@@ -9,7 +9,7 @@ use tracing::info;
 use tracing_subscriber::EnvFilter;
 
 use robot_inference::{
-    App, Config, HoldPolicy, HttpPolicy, Policy, parse_site_http_url, resolve_digest,
+    App, Config, HoldPolicy, HttpPolicy, Policy, ReportTls, parse_site_http_url, resolve_digest,
     router_from_app, serve_grpc, spawn_reporter,
 };
 
@@ -69,9 +69,15 @@ struct Cli {
     /// Candidate artifact file. Rolls back if missing or digest-mismatched.
     #[arg(long)]
     policy_candidate_artifact: Option<std::path::PathBuf>,
-    /// Outbound lifecycle reports only (loopback or RFC1918 HTTP).
+    /// Outbound lifecycle reports only (loopback or RFC1918 HTTP/HTTPS).
     #[arg(long)]
     report_url: Option<String>,
+    #[arg(long)]
+    report_tls_ca: Option<std::path::PathBuf>,
+    #[arg(long)]
+    report_tls_cert: Option<std::path::PathBuf>,
+    #[arg(long)]
+    report_tls_key: Option<std::path::PathBuf>,
     #[arg(long, default_value = "robot-inference")]
     node_id: String,
     #[arg(long, default_value_t = 5000)]
@@ -138,12 +144,14 @@ async fn main() -> Result<()> {
     let app = App::new(config, policy);
     if let Some(report_url) = cli.report_url.as_deref() {
         let url = parse_site_http_url(report_url).map_err(anyhow::Error::msg)?;
+        let tls = load_report_tls(&cli, url.scheme())?;
         spawn_reporter(
             url,
             cli.node_id.clone(),
             env!("CARGO_PKG_VERSION").into(),
             Duration::from_millis(cli.report_interval_ms),
             app.clone(),
+            tls,
         );
     }
     let http_listener = tokio::net::TcpListener::bind(&cli.bind)
@@ -181,5 +189,25 @@ async fn main() -> Result<()> {
         result = serve_grpc(grpc_addr, app, async move { stop_grpc.notified().await }) => {
             result.context("gRPC server failed")
         }
+    }
+}
+
+fn load_report_tls(cli: &Cli, scheme: &str) -> Result<Option<ReportTls>> {
+    let files = (
+        cli.report_tls_ca.as_ref(),
+        cli.report_tls_cert.as_ref(),
+        cli.report_tls_key.as_ref(),
+    );
+    match (scheme, files) {
+        ("https", (Some(ca), Some(cert), Some(key))) => Ok(Some(ReportTls {
+            ca_pem: std::fs::read(ca).with_context(|| format!("read {}", ca.display()))?,
+            cert_pem: std::fs::read(cert).with_context(|| format!("read {}", cert.display()))?,
+            key_pem: std::fs::read(key).with_context(|| format!("read {}", key.display()))?,
+        })),
+        ("https", _) => bail!(
+            "https --report-url requires --report-tls-ca, --report-tls-cert, and --report-tls-key"
+        ),
+        (_, (None, None, None)) => Ok(None),
+        _ => bail!("report TLS files require an https --report-url"),
     }
 }
