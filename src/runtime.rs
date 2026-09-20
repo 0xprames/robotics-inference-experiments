@@ -1,6 +1,9 @@
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use http_body_util::{BodyExt, Full};
+use hyper::body::Bytes;
 use reqwest::Client;
 use tracing::warn;
 use url::{Host, Url};
@@ -8,7 +11,7 @@ use url::{Host, Url};
 use crate::policy::Policy;
 use crate::protocol::{ActionChunk, InferRequest, InferResponse, Observation};
 
-/// Loopback HTTP sidecar. Public hosts are rejected so this cannot become a cloud failover.
+/// Loopback HTTP or Unix-socket sidecar. Public hosts are rejected.
 #[derive(Clone, Debug)]
 pub struct HttpPolicy {
     client: Client,
@@ -18,26 +21,25 @@ pub struct HttpPolicy {
 
 #[derive(Clone, Debug)]
 struct Sidecar {
-    infer_url: Url,
-    ready_url: Url,
+    target: SidecarTarget,
     expected_digest: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub enum SidecarTarget {
+    Http { infer: Url, ready: Url },
+    Unix { socket: PathBuf },
 }
 
 impl Sidecar {
     fn parse(raw_url: &str, expected_digest: Option<String>) -> Result<Self, String> {
-        let infer_url = parse_loopback_http_url(raw_url)?;
-        let mut ready_url = infer_url.clone();
-        ready_url.set_path("/readyz");
-        ready_url.set_query(None);
-        ready_url.set_fragment(None);
         Ok(Self {
-            infer_url,
-            ready_url,
+            target: parse_sidecar_target(raw_url)?,
             expected_digest,
         })
     }
 
-    fn digest_ok(&self, headers: &reqwest::header::HeaderMap) -> bool {
+    fn digest_ok(&self, headers: &hyper::HeaderMap) -> bool {
         match &self.expected_digest {
             None => true,
             Some(expected) => {
@@ -81,15 +83,17 @@ impl HttpPolicy {
     }
 
     async fn sidecar_ready(&self, sidecar: &Sidecar) -> bool {
-        match self
-            .client
-            .get(sidecar.ready_url.clone())
-            .timeout(Duration::from_millis(100))
-            .send()
-            .await
+        match call_sidecar(
+            &self.client,
+            sidecar,
+            hyper::Method::GET,
+            Duration::from_millis(100),
+            Bytes::new(),
+        )
+        .await
         {
-            Ok(response) => response.status().is_success() && sidecar.digest_ok(response.headers()),
-            Err(_) => false,
+            Ok((status, headers, _)) if status.is_success() => sidecar.digest_ok(&headers),
+            _ => false,
         }
     }
 
@@ -99,39 +103,129 @@ impl HttpPolicy {
         observations: &[Observation],
         timeout: Duration,
     ) -> Vec<ActionChunk> {
-        let response = self
-            .client
-            .post(sidecar.infer_url.clone())
-            .timeout(timeout)
-            .json(&InferRequest {
-                observations: observations.to_vec(),
-            })
-            .send()
-            .await;
-        let parsed = match response {
-            Ok(response) => {
-                if !sidecar.digest_ok(response.headers()) {
+        let body = match serde_json::to_vec(&InferRequest {
+            observations: observations.to_vec(),
+        }) {
+            Ok(body) => Bytes::from(body),
+            Err(error) => {
+                warn!(error = %error, "policy sidecar failed; dropping batch");
+                return Vec::new();
+            }
+        };
+        match call_sidecar(&self.client, sidecar, hyper::Method::POST, timeout, body).await {
+            Ok((status, headers, body)) => {
+                if !sidecar.digest_ok(&headers) {
                     warn!("policy digest mismatch; dropping batch");
                     return Vec::new();
                 }
-                response.error_for_status()
-            }
-            Err(error) => Err(error),
-        };
-        match parsed {
-            Ok(response) => match response.json::<InferResponse>().await {
-                Ok(body) => body.chunks,
-                Err(error) => {
-                    warn!(error = %error, "policy sidecar failed; dropping batch");
-                    Vec::new()
+                if !status.is_success() {
+                    warn!(status = %status, "policy sidecar failed; dropping batch");
+                    return Vec::new();
                 }
-            },
+                match serde_json::from_slice::<InferResponse>(&body) {
+                    Ok(body) => body.chunks,
+                    Err(error) => {
+                        warn!(error = %error, "policy sidecar failed; dropping batch");
+                        Vec::new()
+                    }
+                }
+            }
             Err(error) => {
                 warn!(error = %error, "policy sidecar failed; dropping batch");
                 Vec::new()
             }
         }
     }
+}
+
+async fn call_sidecar(
+    client: &Client,
+    sidecar: &Sidecar,
+    method: hyper::Method,
+    timeout: Duration,
+    body: Bytes,
+) -> Result<(hyper::StatusCode, hyper::HeaderMap, Bytes), String> {
+    match &sidecar.target {
+        SidecarTarget::Http { infer, ready } => {
+            let url = if method == hyper::Method::GET {
+                ready.clone()
+            } else {
+                infer.clone()
+            };
+            let mut request = client
+                .request(reqwest_method(&method), url)
+                .timeout(timeout);
+            if method == hyper::Method::POST {
+                request = request
+                    .header(reqwest::header::CONTENT_TYPE, "application/json")
+                    .body(body);
+            }
+            let response = request.send().await.map_err(|error| error.to_string())?;
+            let status = response.status();
+            let headers = response.headers().clone();
+            let body = response.bytes().await.map_err(|error| error.to_string())?;
+            Ok((status, headers, body))
+        }
+        SidecarTarget::Unix { socket } => {
+            let path = if method == hyper::Method::GET {
+                "/readyz"
+            } else {
+                "/v1/infer"
+            };
+            unix_exchange(socket, method, path, body, timeout).await
+        }
+    }
+}
+
+fn reqwest_method(method: &hyper::Method) -> reqwest::Method {
+    if *method == hyper::Method::GET {
+        reqwest::Method::GET
+    } else {
+        reqwest::Method::POST
+    }
+}
+
+async fn unix_exchange(
+    socket: &Path,
+    method: hyper::Method,
+    path: &str,
+    body: Bytes,
+    timeout: Duration,
+) -> Result<(hyper::StatusCode, hyper::HeaderMap, Bytes), String> {
+    let stream = tokio::time::timeout(timeout, tokio::net::UnixStream::connect(socket))
+        .await
+        .map_err(|_| "unix sidecar connect timed out".to_string())?
+        .map_err(|error| error.to_string())?;
+    let io = hyper_util::rt::TokioIo::new(stream);
+    let (mut sender, conn) = hyper::client::conn::http1::handshake(io)
+        .await
+        .map_err(|error| error.to_string())?;
+    tokio::spawn(async move {
+        let _ = conn.await;
+    });
+    let mut builder = hyper::Request::builder()
+        .method(method.clone())
+        .uri(path)
+        .header(hyper::header::HOST, "localhost");
+    if method == hyper::Method::POST {
+        builder = builder.header(hyper::header::CONTENT_TYPE, "application/json");
+    }
+    let request = builder
+        .body(Full::new(body))
+        .map_err(|error| error.to_string())?;
+    let response = tokio::time::timeout(timeout, sender.send_request(request))
+        .await
+        .map_err(|_| "unix sidecar request timed out".to_string())?
+        .map_err(|error| error.to_string())?;
+    let status = response.status();
+    let headers = response.headers().clone();
+    let body = response
+        .into_body()
+        .collect()
+        .await
+        .map_err(|error| error.to_string())?
+        .to_bytes();
+    Ok((status, headers, body))
 }
 
 #[async_trait]
@@ -169,6 +263,42 @@ impl Policy for HttpPolicy {
     }
 }
 
+/// `http://127.0.0.1|localhost|[::1]/...` or `unix:///absolute/path.sock`.
+pub fn parse_sidecar_target(raw: &str) -> Result<SidecarTarget, String> {
+    let url = Url::parse(raw).map_err(|error| error.to_string())?;
+    match url.scheme() {
+        "unix" => parse_unix_socket(&url),
+        "http" => {
+            let infer = parse_loopback_http_url(raw)?;
+            let mut ready = infer.clone();
+            ready.set_path("/readyz");
+            ready.set_query(None);
+            ready.set_fragment(None);
+            Ok(SidecarTarget::Http { infer, ready })
+        }
+        _ => Err("policy URL must be http on loopback or unix:///path.sock".into()),
+    }
+}
+
+fn parse_unix_socket(url: &Url) -> Result<SidecarTarget, String> {
+    if url.has_host() {
+        return Err("unix policy URL must not include a host".into());
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("policy URL must not include credentials".into());
+    }
+    let path = url.path();
+    if !path.starts_with('/') || path.contains("/../") || path.ends_with("/..") {
+        return Err("unix policy URL must be an absolute socket path".into());
+    }
+    if path.len() < 2 {
+        return Err("unix policy URL must be an absolute socket path".into());
+    }
+    Ok(SidecarTarget::Unix {
+        socket: PathBuf::from(path),
+    })
+}
+
 /// Only `http://127.0.0.1`, `http://localhost`, and `http://[::1]` are accepted.
 pub fn parse_loopback_http_url(raw: &str) -> Result<Url, String> {
     let url = Url::parse(raw).map_err(|error| error.to_string())?;
@@ -191,7 +321,7 @@ pub fn parse_loopback_http_url(raw: &str) -> Result<Url, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{HttpPolicy, parse_loopback_http_url};
+    use super::{HttpPolicy, parse_loopback_http_url, parse_sidecar_target};
     use crate::policy::{Policy, hold_chunk};
     use crate::protocol::{InferRequest, InferResponse, Observation, Proprioception};
     use axum::{
@@ -200,6 +330,7 @@ mod tests {
     };
     use chrono::Utc;
     use std::net::SocketAddr;
+    use std::path::PathBuf;
     use std::time::Duration;
 
     #[test]
@@ -222,6 +353,23 @@ mod tests {
         }
     }
 
+    #[test]
+    fn accepts_unix_socket() {
+        assert!(parse_sidecar_target("unix:///tmp/vla.sock").is_ok());
+        assert!(parse_sidecar_target("unix:///run/cerebral/policy.sock").is_ok());
+    }
+
+    #[test]
+    fn rejects_unix_host_and_relative() {
+        for raw in [
+            "unix://127.0.0.1/tmp/vla.sock",
+            "unix://localhost/tmp/vla.sock",
+            "https://hosted-policy.example/v1/infer",
+        ] {
+            assert!(parse_sidecar_target(raw).is_err(), "{raw}");
+        }
+    }
+
     fn observation() -> Observation {
         let now = Utc::now();
         Observation {
@@ -237,6 +385,45 @@ mod tests {
         }
     }
 
+    fn sidecar_router(digest: Option<&'static str>, joint: f32) -> Router {
+        Router::new()
+            .route(
+                "/readyz",
+                get(move || async move {
+                    let mut headers = axum::http::HeaderMap::new();
+                    if let Some(digest) = digest {
+                        headers.insert(
+                            "x-policy-digest",
+                            axum::http::HeaderValue::from_static(digest),
+                        );
+                    }
+                    (headers, "ok\n")
+                }),
+            )
+            .route(
+                "/v1/infer",
+                post(move |Json(request): Json<InferRequest>| async move {
+                    let chunks = request
+                        .observations
+                        .iter()
+                        .map(|observation| {
+                            let mut chunk = hold_chunk(observation);
+                            chunk.steps[0].joint_positions = vec![joint];
+                            chunk
+                        })
+                        .collect();
+                    let mut headers = axum::http::HeaderMap::new();
+                    if let Some(digest) = digest {
+                        headers.insert(
+                            "x-policy-digest",
+                            axum::http::HeaderValue::from_static(digest),
+                        );
+                    }
+                    (headers, Json(InferResponse { chunks }))
+                }),
+            )
+    }
+
     async fn sidecar_addr() -> SocketAddr {
         sidecar_with(None, 9.0).await
     }
@@ -249,49 +436,34 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move {
-            axum::serve(
-                listener,
-                Router::new()
-                    .route(
-                        "/readyz",
-                        get(move || async move {
-                            let mut headers = axum::http::HeaderMap::new();
-                            if let Some(digest) = digest {
-                                headers.insert(
-                                    "x-policy-digest",
-                                    axum::http::HeaderValue::from_static(digest),
-                                );
-                            }
-                            (headers, "ok\n")
-                        }),
-                    )
-                    .route(
-                        "/v1/infer",
-                        post(move |Json(request): Json<InferRequest>| async move {
-                            let chunks = request
-                                .observations
-                                .iter()
-                                .map(|observation| {
-                                    let mut chunk = hold_chunk(observation);
-                                    chunk.steps[0].joint_positions = vec![joint];
-                                    chunk
-                                })
-                                .collect();
-                            let mut headers = axum::http::HeaderMap::new();
-                            if let Some(digest) = digest {
-                                headers.insert(
-                                    "x-policy-digest",
-                                    axum::http::HeaderValue::from_static(digest),
-                                );
-                            }
-                            (headers, Json(InferResponse { chunks }))
-                        }),
-                    ),
-            )
-            .await
-            .unwrap();
+            axum::serve(listener, sidecar_router(digest, joint))
+                .await
+                .unwrap();
         });
         addr
+    }
+
+    async fn sidecar_unix(digest: Option<&'static str>, joint: f32) -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "robot-inference-{}-{}.sock",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let listener = tokio::net::UnixListener::bind(&path).unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, sidecar_router(digest, joint))
+                .await
+                .unwrap();
+        });
+        path
+    }
+
+    fn unix_url(path: &std::path::Path) -> String {
+        format!("unix://{}", path.display())
     }
 
     #[tokio::test]
@@ -421,5 +593,53 @@ mod tests {
             .infer_batch(&[observation()], Duration::from_secs(1))
             .await;
         assert_eq!(chunks[0].steps[0].joint_positions, vec![9.0]);
+    }
+
+    #[tokio::test]
+    async fn unix_sidecar_returns_chunks() {
+        let path = sidecar_unix(None, 9.0).await;
+        let policy = HttpPolicy::new(&unix_url(&path)).unwrap();
+        let chunks = policy
+            .infer_batch(&[observation()], Duration::from_secs(1))
+            .await;
+        assert_eq!(chunks[0].steps[0].joint_positions, vec![9.0]);
+        assert!(policy.ready().await);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn missing_unix_socket_fails_closed() {
+        let path = std::env::temp_dir().join(format!(
+            "robot-inference-missing-{}-{}.sock",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let policy = HttpPolicy::new(&unix_url(&path)).unwrap();
+        assert!(!policy.ready().await);
+        let chunks = policy
+            .infer_batch(&[observation()], Duration::from_millis(50))
+            .await;
+        assert!(chunks.is_empty());
+    }
+
+    #[tokio::test]
+    async fn unix_candidate_is_used_when_ready() {
+        let current = sidecar_with(Some("sha256:current"), 1.0).await;
+        let candidate = sidecar_unix(Some("sha256:next"), 9.0).await;
+        let policy = HttpPolicy::with_candidate(
+            &format!("http://{current}/v1/infer"),
+            Some("sha256:current".into()),
+            Some(&unix_url(&candidate)),
+            Some("sha256:next".into()),
+        )
+        .unwrap();
+        let chunks = policy
+            .infer_batch(&[observation()], Duration::from_secs(1))
+            .await;
+        assert_eq!(chunks[0].steps[0].joint_positions, vec![9.0]);
+        let _ = std::fs::remove_file(&candidate);
     }
 }

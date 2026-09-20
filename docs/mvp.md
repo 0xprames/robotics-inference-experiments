@@ -17,7 +17,7 @@ camera frames, joints, or actions.
 - Keep liveness up while the policy is loading; readiness fails closed.
 - Demonstrate cable-pull: missing chunks do not crash the client contract.
 - No configuration field for a hosted vision or policy API. `--policy http`
-  only accepts loopback URLs; a down or slow sidecar is 204, never a cloud retry.
+  only accepts loopback URLs or `unix:///path.sock`; a down or slow sidecar is 204, never a cloud retry.
 
 ## Milestone 2: fleet on one GPU
 
@@ -41,7 +41,8 @@ first robot immediately; further robots get 503 until chunk p99 is under
 file) must match the sidecar `x-policy-digest` header or the node is not ready
 and drops chunks (onboard System 1). `--policy-candidate-url` is tried first
 when that sidecar is ready and digest-matched; otherwise the node stays on
-`--policy-url`. There is no cloud failover. `--report-url` dials out with
+`--policy-url`. Candidate and current URLs are loopback HTTP or
+`unix:///path.sock`. There is no cloud failover. `--report-url` dials out with
 `NodeReport` (node id, version, report id, state, consecutive failures)
 and never cameras, joints, or actions. HTTPS `--report-url` requires
 `--report-tls-ca`, `--report-tls-cert`, and `--report-tls-key`. The node still

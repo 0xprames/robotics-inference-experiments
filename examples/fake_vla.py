@@ -6,6 +6,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
+import socket
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -71,6 +73,27 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
+class UnixHTTPServer(ThreadingHTTPServer):
+    address_family = socket.AF_UNIX
+
+    def server_bind(self) -> None:
+        if os.path.exists(self.server_address):
+            os.unlink(self.server_address)
+        super().server_bind()
+
+    def get_request(self):
+        request, client_address = super().get_request()
+        return request, client_address or ("unix", 0)
+
+
+def unix_socket_path(bind: str) -> str | None:
+    if bind.startswith("unix://"):
+        return bind[len("unix://") :]
+    if bind.startswith("unix:"):
+        return bind[len("unix:") :]
+    return None
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--bind", default="127.0.0.1:9000")
@@ -78,9 +101,14 @@ def main() -> None:
     parser.add_argument("--artifact", help="hash this file and advertise it as X-Policy-Digest")
     args = parser.parse_args()
     Handler.digest = sha256_file(args.artifact) if args.artifact else args.digest
-    host, port = args.bind.rsplit(":", 1)
-    server = ThreadingHTTPServer((host, int(port)), Handler)
-    print(f"fake VLA on http://{args.bind}/v1/infer digest={Handler.digest}")
+    sock = unix_socket_path(args.bind)
+    if sock:
+        server = UnixHTTPServer(sock, Handler)
+        print(f"fake VLA on unix://{sock} digest={Handler.digest}")
+    else:
+        host, port = args.bind.rsplit(":", 1)
+        server = ThreadingHTTPServer((host, int(port)), Handler)
+        print(f"fake VLA on http://{args.bind}/v1/infer digest={Handler.digest}")
     server.serve_forever()
 
 

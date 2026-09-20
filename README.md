@@ -32,12 +32,22 @@ Rust 1.97.1. From the repo root:
 cargo run --release -- --bind 127.0.0.1:8080 --grpc-bind 127.0.0.1:50051
 ```
 
-Point generation at a loopback sidecar (required to be `127.0.0.1` / `localhost` / `::1`):
+Point generation at a loopback sidecar (`127.0.0.1` / `localhost` / `::1`)
+or a same-box Unix socket (`unix:///path.sock`):
 
 ```sh
 python3 examples/fake_vla.py --bind 127.0.0.1:9000 --artifact /path/to/policy.engine
 cargo run --release -- --bind 127.0.0.1:8080 --policy http \
   --policy-url http://127.0.0.1:9000/v1/infer \
+  --policy-artifact /path/to/policy.engine
+```
+
+Same contract over a Unix socket so camera frames never go over TCP:
+
+```sh
+python3 examples/fake_vla.py --bind unix:///tmp/vla.sock --artifact /path/to/policy.engine
+cargo run --release -- --bind 127.0.0.1:8080 --policy http \
+  --policy-url unix:///tmp/vla.sock \
   --policy-artifact /path/to/policy.engine
 ```
 
@@ -60,14 +70,14 @@ the sidecar is down. `Control` on `--grpc-bind` is the same contract as a
 bidi stream: a late observation is silence, not a queued chunk. Unknown fields
 (including any `upstream` provider) are rejected. `--policy hold` copies current
 joint positions into a one-step chunk. `--policy http` forwards a batch to a
-loopback VLA; non-loopback URLs are rejected at startup. `--policy-digest` pins
-the sidecar's `x-policy-digest`; a mismatch is not-ready and 204.
-`--policy-artifact` hashes a local engine/weights file and uses that digest.
-Optional `--policy-candidate-url` is used when that sidecar is ready; otherwise the
-node rolls back to `--policy-url`. Optional `--report-url` (loopback or RFC1918)
-POSTs `NodeReport` lifecycle fields only. HTTPS reports require
-`--report-tls-ca`, `--report-tls-cert`, and `--report-tls-key`; public WebPKI
-roots are disabled.
+loopback or Unix-socket VLA; non-loopback HTTP URLs are rejected at startup.
+`--policy-digest` pins the sidecar's `x-policy-digest`; a mismatch is not-ready
+and 204. `--policy-artifact` hashes a local engine/weights file and uses that
+digest. Optional `--policy-candidate-url` is used when that sidecar is ready;
+otherwise the node rolls back to `--policy-url`. Optional `--report-url`
+(loopback or RFC1918) POSTs `NodeReport` lifecycle fields only. HTTPS reports
+require `--report-tls-ca`, `--report-tls-cert`, and `--report-tls-key`; public
+WebPKI roots are disabled.
 
 Observations that arrive in the same `--batch-window-ms` are inferred as one
 batch (one slot per robot). `/metrics` exposes p50/p99 of chunk latency with no
@@ -86,9 +96,9 @@ same observation/chunk contract without a persistent stream.
 ## Status
 
 Fake: GR00T/π0/TensorRT weights, ROS2, RF schedule. Real: deadline drop,
-windowed fleet batching, p50/p99, p99 admission gate, loopback-only HTTP
-sidecar, digest-pinned local artifacts, local candidate rollback, outbound
-NodeReport (optional mTLS), streaming gRPC Control, robot loop fail-closed to
-System 1, fail-closed 204 / stream silence, no upstream field.
+windowed fleet batching, p50/p99, p99 admission gate, loopback HTTP or
+Unix-socket sidecar, digest-pinned local artifacts, local candidate rollback,
+outbound NodeReport (optional mTLS), streaming gRPC Control, robot loop
+fail-closed to System 1, fail-closed 204 / stream silence, no upstream field.
 
 See [`docs/mvp.md`](docs/mvp.md) and [`docs/threat-model.md`](docs/threat-model.md).

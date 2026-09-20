@@ -48,16 +48,16 @@ struct Cli {
     /// Cap on policy time for a batch (also clamped to the earliest deadline).
     #[arg(long, default_value_t = 40)]
     policy_timeout_ms: u64,
-    /// `hold` copies joints. `http` calls a loopback VLA sidecar.
+    /// `hold` copies joints. `http` calls a loopback or unix VLA sidecar.
     #[arg(long, value_enum, default_value_t = PolicyKind::Hold)]
     policy: PolicyKind,
-    /// Loopback URL for `--policy http`, e.g. http://127.0.0.1:9000/v1/infer
+    /// Loopback HTTP or `unix:///path.sock` for `--policy http`.
     #[arg(long, required_if_eq("policy", "http"))]
     policy_url: Option<String>,
     /// Expected `x-policy-digest` from the sidecar. Mismatch fails closed.
     #[arg(long)]
     policy_digest: Option<String>,
-    /// Loopback candidate sidecar. Used when ready; otherwise current.
+    /// Loopback or unix candidate sidecar. Used when ready; otherwise current.
     #[arg(long)]
     policy_candidate_url: Option<String>,
     /// Expected digest for `--policy-candidate-url`.

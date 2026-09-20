@@ -1311,6 +1311,8 @@ dependencies = [
  "chrono",
  "clap",
  "http-body-util",
+ "hyper",
+ "hyper-util",
  "prost",
  "prost-types",
  "rcgen",
