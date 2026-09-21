@@ -11,6 +11,7 @@ mod protocol;
 mod report;
 mod runtime;
 mod server;
+mod sidecar;
 
 pub use app::App;
 pub use artifact::{artifact_digest, resolve_digest};
@@ -22,3 +23,4 @@ pub use protocol::{ActionChunk, Observation, check_frames};
 pub use report::{NodeReport, ReportTls, parse_site_http_url, spawn_reporter};
 pub use runtime::{HttpPolicy, parse_loopback_http_url, parse_sidecar_target};
 pub use server::{router, router_from_app, router_with_policy};
+pub use sidecar::{SidecarChild, SupervisedPolicy, parse_policy_cmd};

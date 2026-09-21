@@ -9,8 +9,9 @@ use tracing::info;
 use tracing_subscriber::EnvFilter;
 
 use robot_inference::{
-    App, Config, HoldPolicy, HttpPolicy, Policy, ReportTls, parse_site_http_url, resolve_digest,
-    router_from_app, serve_grpc, spawn_reporter,
+    App, Config, HoldPolicy, HttpPolicy, Policy, ReportTls, SidecarChild, SupervisedPolicy,
+    parse_policy_cmd, parse_site_http_url, resolve_digest, router_from_app, serve_grpc,
+    spawn_reporter,
 };
 
 #[derive(Clone, Copy, Debug, Default, ValueEnum)]
@@ -75,6 +76,9 @@ struct Cli {
     /// Candidate artifact file. Rolls back if missing or digest-mismatched.
     #[arg(long)]
     policy_candidate_artifact: Option<std::path::PathBuf>,
+    /// Spawn this argv as the VLA sidecar. Killed when the node exits.
+    #[arg(long, value_name = "ARGV")]
+    policy_cmd: Option<String>,
     /// Outbound lifecycle reports only (loopback or RFC1918 HTTP/HTTPS).
     #[arg(long)]
     report_url: Option<String>,
@@ -99,10 +103,11 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
     if (cli.policy_digest.is_some()
         || cli.policy_candidate_url.is_some()
-        || cli.policy_artifact.is_some())
+        || cli.policy_artifact.is_some()
+        || cli.policy_cmd.is_some())
         && !matches!(cli.policy, PolicyKind::Http)
     {
-        bail!("policy digest/artifact/candidate flags require --policy http");
+        bail!("policy digest/artifact/candidate/cmd flags require --policy http");
     }
     if cli.policy_candidate_digest.is_some() && cli.policy_candidate_url.is_none() {
         bail!("--policy-candidate-digest requires --policy-candidate-url");
@@ -138,15 +143,21 @@ async fn main() -> Result<()> {
             if let Some(digest) = digest.as_deref() {
                 info!(%digest, "pinned policy artifact");
             }
-            Arc::new(
-                HttpPolicy::with_candidate(
-                    url,
-                    digest,
-                    cli.policy_candidate_url.as_deref(),
-                    candidate_digest,
-                )
-                .map_err(anyhow::Error::msg)?,
+            let http = HttpPolicy::with_candidate(
+                url,
+                digest,
+                cli.policy_candidate_url.as_deref(),
+                candidate_digest,
             )
+            .map_err(anyhow::Error::msg)?;
+            if let Some(raw) = cli.policy_cmd.as_deref() {
+                let argv = parse_policy_cmd(raw).map_err(anyhow::Error::msg)?;
+                info!(program = %argv[0], "spawning policy sidecar");
+                let child = SidecarChild::spawn(&argv).map_err(anyhow::Error::msg)?;
+                Arc::new(SupervisedPolicy::new(http, child)) as Arc<dyn Policy>
+            } else {
+                Arc::new(http)
+            }
         }
     };
     let app = App::new(config, policy);

@@ -38,6 +38,10 @@ A future control plane is not in the observation or action path.
   mismatch is unavailability of System 2, not a retry to another model. A
   `--policy-candidate-url` is also loopback HTTP or `unix:///path.sock` and
   rolls back to the current sidecar if it is not ready.
+- `--policy-cmd` spawns the on-box VLA as a child with HTTP(S) proxy
+  variables removed. If that process exits, System 2 is unavailable.
+  The child is killed when the node exits. There is no restart into a
+  hosted model.
 - Logs include robot id, sequence, deadline outcome, and latency —
   never image bytes or joint trajectories.
 

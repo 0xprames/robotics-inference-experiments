@@ -42,7 +42,15 @@ cargo run --release -- --bind 127.0.0.1:8080 --policy http \
   --policy-artifact /path/to/policy.engine
 ```
 
-Same contract over a Unix socket so camera frames never go over TCP:
+Same contract over a Unix socket so camera frames never go over TCP. The
+node can spawn that sidecar itself (`--policy-cmd`); if the child exits,
+System 2 is unavailable and there is no cloud retry.
+
+```sh
+cargo run --release -- --bind 127.0.0.1:8080 --policy http \
+  --policy-url unix:///tmp/vla.sock \
+  --policy-cmd "python3 examples/fake_vla.py --bind unix:///tmp/vla.sock"
+```
 
 ```sh
 python3 examples/fake_vla.py --bind unix:///tmp/vla.sock --artifact /path/to/policy.engine
@@ -72,13 +80,14 @@ bidi stream: a late or expired observation is silence, not a queued chunk. Unkno
 (including any `upstream` provider) are rejected. `--policy hold` copies current
 joint positions into a one-step chunk. `--policy http` forwards a batch to a
 loopback or Unix-socket VLA; non-loopback HTTP URLs are rejected at startup.
-`--policy-digest` pins the sidecar's `x-policy-digest`; a mismatch is not-ready
-and 204. `--policy-artifact` hashes a local engine/weights file and uses that
-digest. Optional `--policy-candidate-url` is used when that sidecar is ready;
-otherwise the node rolls back to `--policy-url`. Optional `--report-url`
-(loopback or RFC1918) POSTs `NodeReport` lifecycle fields only. HTTPS reports
-require `--report-tls-ca`, `--report-tls-cert`, and `--report-tls-key`; public
-WebPKI roots are disabled.
+`--policy-cmd` starts that sidecar as a child (proxies stripped, killed on
+exit). `--policy-digest` pins the sidecar's `x-policy-digest`; a mismatch is
+not-ready and 204. `--policy-artifact` hashes a local engine/weights file and
+uses that digest. Optional `--policy-candidate-url` is used when that sidecar
+is ready; otherwise the node rolls back to `--policy-url`. Optional
+`--report-url` (loopback or RFC1918) POSTs `NodeReport` lifecycle fields only.
+HTTPS reports require `--report-tls-ca`, `--report-tls-cert`, and
+`--report-tls-key`; public WebPKI roots are disabled.
 
 Observations that arrive in the same `--batch-window-ms` are inferred as one
 batch (one slot per robot). `/metrics` exposes p50/p99 of chunk latency with no
@@ -104,6 +113,6 @@ windowed fleet batching, p50/p99, p99 admission gate, loopback HTTP or
 Unix-socket sidecar, digest-pinned local artifacts, local candidate rollback,
 outbound NodeReport (optional mTLS), streaming gRPC Control, robot loop
 fail-closed to System 1, expired-chunk drop, bounded camera frames,
-fail-closed 204 / stream silence, no upstream field.
+supervised local sidecar, fail-closed 204 / stream silence, no upstream field.
 
 See [`docs/mvp.md`](docs/mvp.md) and [`docs/threat-model.md`](docs/threat-model.md).
