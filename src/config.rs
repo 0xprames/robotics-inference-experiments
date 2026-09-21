@@ -17,6 +17,10 @@ pub struct Config {
     pub queue_depth: usize,
     /// Cap on sidecar / policy time for a batch (also clamped to the earliest deadline).
     pub policy_timeout: Duration,
+    /// Cameras allowed on one observation. Extra frames are rejected.
+    pub max_cameras: usize,
+    /// Decoded JPEG bytes allowed per camera frame.
+    pub max_jpeg_bytes: usize,
 }
 
 impl Default for Config {
@@ -29,6 +33,8 @@ impl Default for Config {
             warmup_robots: 1,
             queue_depth: 256,
             policy_timeout: Duration::from_millis(40),
+            max_cameras: 8,
+            max_jpeg_bytes: 512 * 1024,
         }
     }
 }

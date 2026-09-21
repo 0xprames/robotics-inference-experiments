@@ -24,7 +24,11 @@ A future control plane is not in the observation or action path.
   and disables HTTP proxies on the TCP client, so factory frames cannot be
   steered off-box by `HTTP_PROXY`. Unix sockets keep the same-box sidecar
   off TCP entirely.
-- A late action chunk is dropped, never queued onto the next beat.
+- A late action chunk is dropped, never queued onto the next beat. A chunk
+  whose `valid_until` has passed is also dropped on the way out; the robot
+  client treats that as System 1.
+- Camera counts and JPEG sizes are capped (`--max-cameras`, `--max-jpeg-bytes`)
+  so one robot cannot blow the fleet batch. Rejected frames are not logged.
 - Missing a deadline is unavailability of System 2, not a retry to a hosted model.
 - Control-plane messages, if enabled, carry node identity and lifecycle state
   only — never cameras, joints, or chunks. `--report-url` is outbound HTTP or

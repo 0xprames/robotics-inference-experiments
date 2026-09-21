@@ -8,7 +8,7 @@ use tracing::info;
 
 use crate::config::Config;
 use crate::metrics::Metrics;
-use crate::policy::{Policy, is_late};
+use crate::policy::{Policy, is_late, is_stale};
 use crate::protocol::{ActionChunk, Observation};
 
 pub enum ActOutcome {
@@ -118,21 +118,23 @@ async fn dispatch(
         .map(|pending| pending.observation.clone())
         .collect();
     let chunks = policy.infer_batch(&observations, timeout).await;
+    let now = Utc::now();
 
     let mut by_robot: HashMap<String, ActionChunk> = chunks
         .into_iter()
+        .filter(|chunk| !is_stale(chunk, now))
         .map(|chunk| (chunk.robot_id.clone(), chunk))
         .collect();
     let mut served = 0_usize;
     for pending in ready {
         match by_robot.remove(&pending.observation.robot_id) {
-            Some(chunk) => {
+            Some(chunk) if !is_late(&pending.observation, Utc::now()) => {
                 served += 1;
                 let latency = pending.received_at.elapsed();
                 metrics.record_serve(latency);
                 let _ = pending.respond.send(ActOutcome::Chunk(chunk));
             }
-            None => reply_late(pending, metrics),
+            _ => reply_late(pending, metrics),
         }
     }
     if served == 0 {

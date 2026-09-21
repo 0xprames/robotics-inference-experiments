@@ -21,16 +21,19 @@ def sha256_file(path: str) -> str:
 
 
 def hold_chunk(observation: dict) -> dict:
-    captured = observation["captured_at"]
     joints = observation.get("proprioception", {}).get("joint_positions") or [0.0]
-    captured_at = datetime.fromisoformat(captured.replace("Z", "+00:00"))
-    valid_until = captured_at + timedelta(milliseconds=50)
+    valid_until = observation.get("deadline_at")
+    if not valid_until:
+        captured = datetime.fromisoformat(
+            observation["captured_at"].replace("Z", "+00:00")
+        )
+        valid_until = (
+            captured + timedelta(milliseconds=50)
+        ).astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
     return {
         "robot_id": observation["robot_id"],
         "in_response_to_sequence": observation["sequence"],
-        "valid_until": valid_until.astimezone(timezone.utc)
-        .isoformat()
-        .replace("+00:00", "Z"),
+        "valid_until": valid_until,
         "steps": [{"joint_positions": joints, "duration_ms": 50}],
     }
 

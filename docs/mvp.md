@@ -13,6 +13,8 @@ camera frames, joints, or actions.
 
 - Accept an observation (cameras, proprioception, timestamp, deadline, robot id).
 - Return an action chunk with a validity horizon, or drop it if late.
+  A chunk past `valid_until` is not delivered. Oversized camera frames
+  are rejected before they enter the batch.
 - Speak a documented protocol (proto + HTTP + gRPC `Control` stream), not chat completions.
 - Keep liveness up while the policy is loading; readiness fails closed.
 - Demonstrate cable-pull: missing chunks do not crash the client contract.

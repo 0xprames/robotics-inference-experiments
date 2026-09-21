@@ -12,7 +12,9 @@ use crate::admission::Decision;
 use crate::app::App;
 use crate::batcher::ActOutcome;
 use crate::policy::is_late;
-use crate::protocol::{ActionChunk, ActionStep, CameraFrame, Observation, Proprioception};
+use crate::protocol::{
+    ActionChunk, ActionStep, CameraFrame, Observation, Proprioception, check_frames,
+};
 
 pub mod pb {
     tonic::include_proto!("cerebral.robot_inference.v1");
@@ -71,6 +73,15 @@ impl RobotInference for ControlService {
                     Ok(observation) => observation,
                     Err(_) => continue,
                 };
+                if check_frames(
+                    &observation,
+                    app.config.max_cameras,
+                    app.config.max_jpeg_bytes,
+                )
+                .is_err()
+                {
+                    continue;
+                }
                 if is_late(&observation, Utc::now()) {
                     info!(
                         robot_id = %observation.robot_id,
@@ -181,7 +192,7 @@ mod tests {
     use tonic::transport::Channel;
 
     use super::pb::robot_inference_client::RobotInferenceClient;
-    use super::pb::{Observation, Proprioception};
+    use super::pb::{CameraFrame, Observation, Proprioception};
     use super::{serve_grpc, service};
     use crate::app::App;
     use crate::config::Config;
@@ -196,6 +207,8 @@ mod tests {
             warmup_robots: 8,
             queue_depth: 32,
             policy_timeout: Duration::from_millis(200),
+            max_cameras: 8,
+            max_jpeg_bytes: 512 * 1024,
         }
     }
 
@@ -265,6 +278,38 @@ mod tests {
         let (addr, _) = start_server().await;
         let mut client = client(addr).await;
         let request = Request::new(tokio_stream::iter([proto_observation("arm-01", 4, true)]));
+        let mut outbound = client.control(request).await.unwrap().into_inner();
+        assert!(outbound.next().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn oversized_jpeg_stream_is_silent() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(listener);
+        let app = App::new(
+            Config {
+                max_jpeg_bytes: 8,
+                ..test_config()
+            },
+            Arc::new(HoldPolicy::default()),
+        );
+        let serving = app.clone();
+        tokio::spawn(async move {
+            serve_grpc(addr, serving, std::future::pending())
+                .await
+                .unwrap();
+        });
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        let mut client = client(addr).await;
+        let mut observation = proto_observation("arm-01", 3, false);
+        observation.cameras = vec![CameraFrame {
+            camera_id: "wrist".into(),
+            jpeg: vec![0; 64],
+            width: 1,
+            height: 1,
+        }];
+        let request = Request::new(tokio_stream::iter([observation]));
         let mut outbound = client.control(request).await.unwrap().into_inner();
         assert!(outbound.next().await.is_none());
     }

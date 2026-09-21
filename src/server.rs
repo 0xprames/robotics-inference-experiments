@@ -16,7 +16,7 @@ use crate::app::App;
 use crate::batcher::{ActOutcome, SubmitError};
 use crate::config::Config;
 use crate::policy::{HoldPolicy, Policy, is_late};
-use crate::protocol::Observation;
+use crate::protocol::{FrameError, Observation, check_frames};
 
 const MAX_REQUEST_BYTES: usize = 8 * 1024 * 1024;
 
@@ -78,6 +78,19 @@ async fn act(State(app): State<App>, body: Bytes) -> impl IntoResponse {
         );
         app.metrics.record_drop();
         return late_response(&observation.robot_id, observation.sequence);
+    }
+
+    if let Err(error) = check_frames(
+        &observation,
+        app.config.max_cameras,
+        app.config.max_jpeg_bytes,
+    ) {
+        let message = match error {
+            FrameError::TooManyCameras => "too many cameras",
+            FrameError::JpegTooLarge => "jpeg too large",
+            FrameError::JpegInvalid => "invalid jpeg",
+        };
+        return json_error(StatusCode::BAD_REQUEST, message);
     }
 
     if app.admission.check(&observation.robot_id) == Decision::Deny {
@@ -168,6 +181,8 @@ mod tests {
             warmup_robots: 8,
             queue_depth: 32,
             policy_timeout: Duration::from_millis(200),
+            max_cameras: 8,
+            max_jpeg_bytes: 512 * 1024,
         }
     }
 
@@ -422,5 +437,69 @@ mod tests {
         let (status, body) = post_act_on(app, on_time_observation("arm-01", 1)).await;
         assert_eq!(status, StatusCode::NO_CONTENT);
         assert!(body.is_empty());
+    }
+
+    #[tokio::test]
+    async fn expired_chunk_is_dropped() {
+        struct StalePolicy;
+
+        #[async_trait::async_trait]
+        impl crate::policy::Policy for StalePolicy {
+            async fn infer_batch(
+                &self,
+                observations: &[crate::protocol::Observation],
+                _timeout: Duration,
+            ) -> Vec<crate::protocol::ActionChunk> {
+                observations
+                    .iter()
+                    .map(|observation| {
+                        let mut chunk = crate::policy::hold_chunk(observation);
+                        chunk.valid_until = Utc::now() - ChronoDuration::seconds(1);
+                        chunk
+                    })
+                    .collect()
+            }
+        }
+
+        let app = router_with_policy(test_config(), Arc::new(StalePolicy));
+        let (status, body) = post_act_on(app, on_time_observation("arm-01", 1)).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert!(body.is_empty());
+    }
+
+    #[tokio::test]
+    async fn too_many_cameras_are_rejected() {
+        let mut payload = on_time_observation("arm-01", 1);
+        payload["cameras"] = json!([
+            {"camera_id": "a", "jpeg_base64": "", "width": 0, "height": 0},
+            {"camera_id": "b", "jpeg_base64": "", "width": 0, "height": 0},
+            {"camera_id": "c", "jpeg_base64": "", "width": 0, "height": 0},
+        ]);
+        let app = router(Config {
+            max_cameras: 2,
+            ..test_config()
+        });
+        let (status, body) = post_act_on(app, payload).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(String::from_utf8_lossy(&body).contains("too many cameras"));
+    }
+
+    #[tokio::test]
+    async fn oversized_jpeg_is_rejected() {
+        let mut payload = on_time_observation("arm-01", 1);
+        payload["cameras"] = json!([{
+            "camera_id": "wrist",
+            "jpeg_base64": "A".repeat(32),
+            "width": 1,
+            "height": 1
+        }]);
+        let app = router(Config {
+            max_jpeg_bytes: 8,
+            ..test_config()
+        });
+        let (status, body) = post_act_on(app, payload).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(String::from_utf8_lossy(&body).contains("jpeg too large"));
+        assert!(!String::from_utf8_lossy(&body).contains("AAAA"));
     }
 }

@@ -65,9 +65,10 @@ cargo test
 ```
 
 `POST /v1/act` accepts one observation JSON document and returns an action
-chunk, or **204** if the deadline has already passed, the sidecar timed out, or
-the sidecar is down. `Control` on `--grpc-bind` is the same contract as a
-bidi stream: a late observation is silence, not a queued chunk. Unknown fields
+chunk, or **204** if the deadline has already passed, the sidecar timed out,
+the sidecar is down, or the returned chunk's `valid_until` has already
+expired. `Control` on `--grpc-bind` is the same contract as a
+bidi stream: a late or expired observation is silence, not a queued chunk. Unknown fields
 (including any `upstream` provider) are rejected. `--policy hold` copies current
 joint positions into a one-step chunk. `--policy http` forwards a batch to a
 loopback or Unix-socket VLA; non-loopback HTTP URLs are rejected at startup.
@@ -83,10 +84,13 @@ Observations that arrive in the same `--batch-window-ms` are inferred as one
 batch (one slot per robot). `/metrics` exposes p50/p99 of chunk latency with no
 observation bodies. A new `robot_id` past `--warmup-robots` is **503** until
 that p99 is at or under `--admit-p99-ms`. `/livez` stays up while the sidecar
-loads; `/readyz` is **503** until it answers.
+loads; `/readyz` is **503** until it answers. `--max-cameras` (default 8) and
+`--max-jpeg-bytes` (default 512KiB) reject a frame flood with **400**; the
+error body does not echo JPEG bytes.
 
-`examples/robot_loop.py` is the robot-side contract: a 200 applies the chunk;
-**204, timeout, or a dead link is System 1**. It does not retry another URL.
+`examples/robot_loop.py` is the robot-side contract: a 200 applies the chunk
+if `valid_until` is still in the future; **204, a stale chunk, timeout, or a
+dead link is System 1**. It does not retry another URL.
 `--pull-cable N` switches to a closed port after beat N.
 
 Streaming gRPC is `Control` in
@@ -99,6 +103,7 @@ Fake: GR00T/π0/TensorRT weights, ROS2, RF schedule. Real: deadline drop,
 windowed fleet batching, p50/p99, p99 admission gate, loopback HTTP or
 Unix-socket sidecar, digest-pinned local artifacts, local candidate rollback,
 outbound NodeReport (optional mTLS), streaming gRPC Control, robot loop
-fail-closed to System 1, fail-closed 204 / stream silence, no upstream field.
+fail-closed to System 1, expired-chunk drop, bounded camera frames,
+fail-closed 204 / stream silence, no upstream field.
 
 See [`docs/mvp.md`](docs/mvp.md) and [`docs/threat-model.md`](docs/threat-model.md).

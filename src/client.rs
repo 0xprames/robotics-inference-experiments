@@ -1,7 +1,9 @@
 use std::time::Duration;
 
+use chrono::Utc;
 use reqwest::StatusCode;
 
+use crate::policy::is_stale;
 use crate::protocol::{ActionChunk, Observation};
 use crate::report::parse_site_http_url;
 
@@ -44,8 +46,8 @@ impl ActClient {
         {
             Ok(response) if response.status() == StatusCode::OK => {
                 match response.json::<ActionChunk>().await {
-                    Ok(chunk) => Followthrough::Chunk(chunk),
-                    Err(_) => Followthrough::System1,
+                    Ok(chunk) if !is_stale(&chunk, Utc::now()) => Followthrough::Chunk(chunk),
+                    _ => Followthrough::System1,
                 }
             }
             _ => Followthrough::System1,
@@ -71,6 +73,8 @@ mod tests {
             warmup_robots: 8,
             queue_depth: 32,
             policy_timeout: Duration::from_millis(200),
+            max_cameras: 8,
+            max_jpeg_bytes: 512 * 1024,
         }
     }
 
@@ -137,6 +141,40 @@ mod tests {
         drop(listener);
         let client =
             ActClient::new(&format!("http://{addr}/v1/act"), Duration::from_millis(80)).unwrap();
+        assert_eq!(
+            client.followthrough(&observation(false)).await,
+            Followthrough::System1
+        );
+    }
+
+    #[tokio::test]
+    async fn stale_chunk_is_system1() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(
+                listener,
+                axum::Router::new().route(
+                    "/v1/act",
+                    axum::routing::post(|| async {
+                        let now = Utc::now();
+                        axum::Json(crate::protocol::ActionChunk {
+                            robot_id: "arm-01".into(),
+                            in_response_to_sequence: 1,
+                            valid_until: now - chrono::Duration::seconds(1),
+                            steps: vec![crate::protocol::ActionStep {
+                                joint_positions: vec![9.0],
+                                duration_ms: 50,
+                            }],
+                        })
+                    }),
+                ),
+            )
+            .await
+            .unwrap();
+        });
+        let client =
+            ActClient::new(&format!("http://{addr}/v1/act"), Duration::from_secs(1)).unwrap();
         assert_eq!(
             client.followthrough(&observation(false)).await,
             Followthrough::System1

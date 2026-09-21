@@ -47,6 +47,11 @@ def followthrough(url: str, payload: dict, timeout: float) -> str:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             if response.status == 200:
                 chunk = json.loads(response.read().decode())
+                valid = chunk.get("valid_until")
+                if valid:
+                    until = datetime.fromisoformat(str(valid).replace("Z", "+00:00"))
+                    if until <= datetime.now(timezone.utc):
+                        return "SYSTEM1"
                 joints = chunk["steps"][0]["joint_positions"]
                 return f"CHUNK seq={chunk['in_response_to_sequence']} joints={joints}"
             return "SYSTEM1"
