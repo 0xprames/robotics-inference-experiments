@@ -19,7 +19,9 @@ A future control plane is not in the observation or action path.
 
 ## Enforced in the first slice
 
-- There is no configuration field for a cloud vision or policy API.
+- `--bind` and `--grpc-bind` accept loopback or RFC1918 / unique-local
+  addresses only. `0.0.0.0`, `::`, and public IPs are rejected so a
+  dual-homed GPU box cannot expose `/v1/act` on the internet.
 - `--policy http` accepts only loopback HTTP URLs or `unix:///path.sock`
   and disables HTTP proxies on the TCP client, so factory frames cannot be
   steered off-box by `HTTP_PROXY`. Unix sockets keep the same-box sidecar

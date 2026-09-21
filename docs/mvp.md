@@ -26,6 +26,8 @@ camera frames, joints, or actions.
 - Time-synced batching across N robots on a controlled LAN.
 - p50 / p99 instrumentation without logging observations.
 - Second robot on the same GPU only after p99 holds.
+- `--bind` / `--grpc-bind` are loopback or RFC1918 only, so the fleet
+  reaches the GPU box without listening on a public address.
 
 The HTTP node now waits `--batch-window-ms` (default 8 ms) to form a batch,
 coalesces to one observation per robot, and runs `Policy::infer_batch`.

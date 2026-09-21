@@ -1,4 +1,3 @@
-use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -10,8 +9,8 @@ use tracing_subscriber::EnvFilter;
 
 use robot_inference::{
     App, Config, HoldPolicy, HttpPolicy, Policy, ReportTls, SidecarChild, SupervisedPolicy,
-    parse_policy_cmd, parse_site_http_url, resolve_digest, router_from_app, serve_grpc,
-    spawn_reporter,
+    parse_policy_cmd, parse_site_bind, parse_site_http_url, resolve_digest, router_from_app,
+    serve_grpc, spawn_reporter,
 };
 
 #[derive(Clone, Copy, Debug, Default, ValueEnum)]
@@ -27,8 +26,10 @@ enum PolicyKind {
     about = "On-site GPU multiplexing for robot fleets — late actions expire"
 )]
 struct Cli {
+    /// Robot-facing HTTP listen address. Loopback or RFC1918; not 0.0.0.0.
     #[arg(long, default_value = "127.0.0.1:8080")]
     bind: String,
+    /// Robot-facing gRPC listen address. Loopback or RFC1918; not 0.0.0.0.
     #[arg(long, default_value = "127.0.0.1:50051")]
     grpc_bind: String,
     /// Milliseconds to wait after the first observation in a tick.
@@ -173,13 +174,11 @@ async fn main() -> Result<()> {
             tls,
         );
     }
-    let http_listener = tokio::net::TcpListener::bind(&cli.bind)
+    let bind = parse_site_bind(&cli.bind).map_err(anyhow::Error::msg)?;
+    let grpc_addr = parse_site_bind(&cli.grpc_bind).map_err(anyhow::Error::msg)?;
+    let http_listener = tokio::net::TcpListener::bind(bind)
         .await
-        .with_context(|| format!("could not bind {}", cli.bind))?;
-    let grpc_addr: SocketAddr = cli
-        .grpc_bind
-        .parse()
-        .with_context(|| format!("invalid --grpc-bind {}", cli.grpc_bind))?;
+        .with_context(|| format!("could not bind {bind}"))?;
     let stop = Arc::new(Notify::new());
     {
         let stop = Arc::clone(&stop);
@@ -191,8 +190,8 @@ async fn main() -> Result<()> {
     let stop_http = Arc::clone(&stop);
     let stop_grpc = Arc::clone(&stop);
     info!(
-        listen = %cli.bind,
-        grpc = %cli.grpc_bind,
+        listen = %bind,
+        grpc = %grpc_addr,
         batch_window_ms = cli.batch_window_ms,
         max_batch = cli.max_batch,
         admit_p99_ms = cli.admit_p99_ms,

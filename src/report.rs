@@ -1,3 +1,4 @@
+use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use reqwest::Client;
@@ -116,8 +117,8 @@ pub fn parse_site_http_url(raw: &str) -> Result<Url, String> {
     }
     match url.host() {
         Some(Host::Domain("localhost")) => Ok(url),
-        Some(Host::Ipv4(ip)) if ip.is_loopback() || ip.is_private() => Ok(url),
-        Some(Host::Ipv6(ip)) if ip.is_loopback() || ip.is_unique_local() => Ok(url),
+        Some(Host::Ipv4(ip)) if is_site_ip(IpAddr::V4(ip)) => Ok(url),
+        Some(Host::Ipv6(ip)) if is_site_ip(IpAddr::V6(ip)) => Ok(url),
         Some(Host::Ipv4(_)) | Some(Host::Ipv6(_)) => {
             Err("report URL must be loopback or a private site address".into())
         }
@@ -125,9 +126,33 @@ pub fn parse_site_http_url(raw: &str) -> Result<Url, String> {
     }
 }
 
+/// Loopback or RFC1918 / unique-local. Rejects `0.0.0.0` and public addresses.
+pub fn is_site_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => ip.is_loopback() || ip.is_private(),
+        IpAddr::V6(ip) => ip.is_loopback() || ip.is_unique_local(),
+    }
+}
+
+/// Robot-facing listen address: a site IP, never unspecified or public.
+pub fn parse_site_bind(raw: &str) -> Result<SocketAddr, String> {
+    let addr: SocketAddr = raw
+        .parse()
+        .map_err(|error| format!("invalid bind address: {error}"))?;
+    if addr.ip().is_unspecified() || !is_site_ip(addr.ip()) {
+        return Err(
+            "bind address must be loopback or a private site IP, not 0.0.0.0 or a public address"
+                .into(),
+        );
+    }
+    Ok(addr)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{NodeReport, ReportTls, parse_site_http_url, report_client, spawn_reporter};
+    use super::{
+        NodeReport, ReportTls, parse_site_bind, parse_site_http_url, report_client, spawn_reporter,
+    };
     use crate::app::App;
     use crate::config::Config;
     use crate::policy::HoldPolicy;
@@ -174,6 +199,25 @@ mod tests {
         assert!(parse_site_http_url("https://control.example/v1/report").is_err());
         assert!(parse_site_http_url("https://api.openai.com/v1/report").is_err());
         assert!(parse_site_http_url("http://api.openai.com/v1/report").is_err());
+    }
+
+    #[test]
+    fn site_bind_allows_private_and_rejects_public() {
+        assert!(parse_site_bind("127.0.0.1:8080").is_ok());
+        assert!(parse_site_bind("[::1]:50051").is_ok());
+        assert!(parse_site_bind("10.0.0.5:8080").is_ok());
+        assert!(parse_site_bind("192.168.1.2:8080").is_ok());
+        assert!(parse_site_bind("172.16.0.9:50051").is_ok());
+        assert!(parse_site_bind("[fd12:3456:789a::1]:8080").is_ok());
+        for raw in [
+            "0.0.0.0:8080",
+            "[::]:8080",
+            "8.8.8.8:8080",
+            "1.1.1.1:50051",
+            "localhost:8080",
+        ] {
+            assert!(parse_site_bind(raw).is_err(), "{raw}");
+        }
     }
 
     #[tokio::test]
