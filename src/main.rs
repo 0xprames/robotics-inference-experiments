@@ -10,7 +10,7 @@ use tracing_subscriber::EnvFilter;
 use robot_inference::{
     App, Config, HoldPolicy, HttpPolicy, Policy, ReportTls, SidecarChild, SupervisedPolicy,
     parse_policy_cmd, parse_site_bind, parse_site_http_url, resolve_digest, router_from_app,
-    serve_grpc, spawn_reporter,
+    serve_grpc, serve_http, spawn_reporter,
 };
 
 #[derive(Clone, Copy, Debug, Default, ValueEnum)]
@@ -89,6 +89,13 @@ struct Cli {
     report_tls_cert: Option<std::path::PathBuf>,
     #[arg(long)]
     report_tls_key: Option<std::path::PathBuf>,
+    /// Site CA that robot clients must present (mTLS on /v1/act and Control).
+    #[arg(long)]
+    listen_tls_ca: Option<std::path::PathBuf>,
+    #[arg(long)]
+    listen_tls_cert: Option<std::path::PathBuf>,
+    #[arg(long)]
+    listen_tls_key: Option<std::path::PathBuf>,
     #[arg(long, default_value = "robot-inference")]
     node_id: String,
     #[arg(long, default_value_t = 5000)]
@@ -176,6 +183,7 @@ async fn main() -> Result<()> {
     }
     let bind = parse_site_bind(&cli.bind).map_err(anyhow::Error::msg)?;
     let grpc_addr = parse_site_bind(&cli.grpc_bind).map_err(anyhow::Error::msg)?;
+    let listen_tls = load_listen_tls(&cli)?;
     let http_listener = tokio::net::TcpListener::bind(bind)
         .await
         .with_context(|| format!("could not bind {bind}"))?;
@@ -192,6 +200,7 @@ async fn main() -> Result<()> {
     info!(
         listen = %bind,
         grpc = %grpc_addr,
+        mtls = listen_tls.is_some(),
         batch_window_ms = cli.batch_window_ms,
         max_batch = cli.max_batch,
         admit_p99_ms = cli.admit_p99_ms,
@@ -200,11 +209,20 @@ async fn main() -> Result<()> {
         "robot-inference listening"
     );
     tokio::select! {
-        result = axum::serve(http_listener, router_from_app(app.clone()))
-            .with_graceful_shutdown(async move { stop_http.notified().await }) => {
+        result = serve_http(
+            http_listener,
+            router_from_app(app.clone()),
+            async move { stop_http.notified().await },
+            listen_tls.clone(),
+        ) => {
             result.context("HTTP server failed")
         }
-        result = serve_grpc(grpc_addr, app, async move { stop_grpc.notified().await }) => {
+        result = serve_grpc(
+            grpc_addr,
+            app,
+            async move { stop_grpc.notified().await },
+            listen_tls,
+        ) => {
             result.context("gRPC server failed")
         }
     }
@@ -227,5 +245,21 @@ fn load_report_tls(cli: &Cli, scheme: &str) -> Result<Option<ReportTls>> {
         ),
         (_, (None, None, None)) => Ok(None),
         _ => bail!("report TLS files require an https --report-url"),
+    }
+}
+
+fn load_listen_tls(cli: &Cli) -> Result<Option<ReportTls>> {
+    match (
+        cli.listen_tls_ca.as_ref(),
+        cli.listen_tls_cert.as_ref(),
+        cli.listen_tls_key.as_ref(),
+    ) {
+        (None, None, None) => Ok(None),
+        (Some(ca), Some(cert), Some(key)) => Ok(Some(ReportTls {
+            ca_pem: std::fs::read(ca).with_context(|| format!("read {}", ca.display()))?,
+            cert_pem: std::fs::read(cert).with_context(|| format!("read {}", cert.display()))?,
+            key_pem: std::fs::read(key).with_context(|| format!("read {}", key.display()))?,
+        })),
+        _ => bail!("--listen-tls-ca, --listen-tls-cert, and --listen-tls-key must be set together"),
     }
 }

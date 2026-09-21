@@ -1,3 +1,4 @@
+use std::future::Future;
 use std::sync::Arc;
 
 use axum::{
@@ -9,6 +10,7 @@ use axum::{
     routing::{get, post},
 };
 use chrono::Utc;
+use tokio::net::TcpListener;
 use tracing::info;
 
 use crate::admission::Decision;
@@ -17,6 +19,8 @@ use crate::batcher::{ActOutcome, SubmitError};
 use crate::config::Config;
 use crate::policy::{HoldPolicy, Policy, is_late};
 use crate::protocol::{FrameError, Observation, check_frames};
+use crate::report::ReportTls;
+use crate::tls::serve_http_tls;
 
 const MAX_REQUEST_BYTES: usize = 8 * 1024 * 1024;
 
@@ -37,6 +41,22 @@ pub fn router_from_app(app: App) -> Router {
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
         .layer(tower_http::trace::TraceLayer::new_for_http())
         .with_state(app)
+}
+
+pub async fn serve_http(
+    listener: TcpListener,
+    app: Router,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+    tls: Option<ReportTls>,
+) -> std::io::Result<()> {
+    match tls {
+        Some(tls) => serve_http_tls(listener, app, &tls, shutdown).await,
+        None => {
+            axum::serve(listener, app)
+                .with_graceful_shutdown(shutdown)
+                .await
+        }
+    }
 }
 
 async fn livez() -> impl IntoResponse {

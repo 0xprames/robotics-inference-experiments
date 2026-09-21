@@ -39,6 +39,18 @@ are rejected so a dual-homed GPU box cannot listen on the internet.
 cargo run --release -- --bind 10.0.0.5:8080 --grpc-bind 10.0.0.5:50051
 ```
 
+Optional site mTLS so camera frames are not plaintext on the cell LAN.
+Public WebPKI is not used; robots present a cert signed by the site CA.
+
+```sh
+cargo run --release -- --bind 10.0.0.5:8080 --grpc-bind 10.0.0.5:50051 \
+  --listen-tls-ca /path/to/site-ca.pem \
+  --listen-tls-cert /path/to/node.pem \
+  --listen-tls-key /path/to/node-key.pem
+python3 examples/robot_loop.py --url https://10.0.0.5:8080/v1/act \
+  --tls-ca /path/to/site-ca.pem --tls-cert /path/to/robot.pem --tls-key /path/to/robot-key.pem
+```
+
 Point generation at a loopback sidecar (`127.0.0.1` / `localhost` / `::1`)
 or a same-box Unix socket (`unix:///path.sock`):
 
@@ -89,13 +101,15 @@ joint positions into a one-step chunk. `--policy http` forwards a batch to a
 loopback or Unix-socket VLA; non-loopback HTTP URLs are rejected at startup.
 `--policy-cmd` starts that sidecar as a child (proxies stripped, killed on
 exit). `--bind` and `--grpc-bind` must be loopback or RFC1918; `0.0.0.0` is
-rejected. `--policy-digest` pins the sidecar's `x-policy-digest`; a mismatch is
-not-ready and 204. `--policy-artifact` hashes a local engine/weights file and
-uses that digest. Optional `--policy-candidate-url` is used when that sidecar
-is ready; otherwise the node rolls back to `--policy-url`. Optional
-`--report-url` (loopback or RFC1918) POSTs `NodeReport` lifecycle fields only.
-HTTPS reports require `--report-tls-ca`, `--report-tls-cert`, and
-`--report-tls-key`; public WebPKI roots are disabled.
+rejected. Optional `--listen-tls-ca/cert/key` requires robot mTLS (HTTPS
+`ActClient`, no public roots). `--policy-digest` pins the sidecar's
+`x-policy-digest`; a mismatch is not-ready and 204. `--policy-artifact`
+hashes a local engine/weights file and uses that digest. Optional
+`--policy-candidate-url` is used when that sidecar is ready; otherwise the
+node rolls back to `--policy-url`. Optional `--report-url` (loopback or
+RFC1918) POSTs `NodeReport` lifecycle fields only. HTTPS reports require
+`--report-tls-ca`, `--report-tls-cert`, and `--report-tls-key`; public
+WebPKI roots are disabled.
 
 Observations that arrive in the same `--batch-window-ms` are inferred as one
 batch (one slot per robot). `/metrics` exposes p50/p99 of chunk latency with no
@@ -121,7 +135,7 @@ windowed fleet batching, p50/p99, p99 admission gate, loopback HTTP or
 Unix-socket sidecar, digest-pinned local artifacts, local candidate rollback,
 outbound NodeReport (optional mTLS), streaming gRPC Control, robot loop
 fail-closed to System 1, expired-chunk drop, bounded camera frames,
-supervised local sidecar, site-LAN bind (no 0.0.0.0), fail-closed 204 /
-stream silence, no upstream field.
+supervised local sidecar, site-LAN bind (no 0.0.0.0), optional robot mTLS,
+fail-closed 204 / stream silence, no upstream field.
 
 See [`docs/mvp.md`](docs/mvp.md) and [`docs/threat-model.md`](docs/threat-model.md).

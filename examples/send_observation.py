@@ -5,9 +5,23 @@ from __future__ import annotations
 
 import argparse
 import json
+import ssl
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
+
+
+def site_ssl(ca: str | None, cert: str | None, key: str | None) -> ssl.SSLContext | None:
+    if not ca and not cert and not key:
+        return None
+    if not (ca and cert and key):
+        raise SystemExit("--tls-ca, --tls-cert, and --tls-key must be set together")
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.verify_mode = ssl.CERT_REQUIRED
+    ctx.check_hostname = True
+    ctx.load_verify_locations(cafile=ca)
+    ctx.load_cert_chain(certfile=cert, keyfile=key)
+    return ctx
 
 
 def main() -> None:
@@ -15,6 +29,9 @@ def main() -> None:
     parser.add_argument("--url", default="http://127.0.0.1:8080/v1/act")
     parser.add_argument("--robot-id", default="arm-01")
     parser.add_argument("--late", action="store_true")
+    parser.add_argument("--tls-ca")
+    parser.add_argument("--tls-cert")
+    parser.add_argument("--tls-key")
     args = parser.parse_args()
 
     now = datetime.now(timezone.utc)
@@ -39,7 +56,9 @@ def main() -> None:
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request) as response:
+        with urllib.request.urlopen(
+            request, context=site_ssl(args.tls_ca, args.tls_cert, args.tls_key)
+        ) as response:
             print(response.status)
             body = response.read().decode()
             if body:

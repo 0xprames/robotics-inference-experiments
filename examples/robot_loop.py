@@ -2,7 +2,7 @@
 """Robot loop: apply a chunk, or System 1 on 204 / timeout / disconnect.
 
 Never retries a second URL. --pull-cable sends the remaining beats at a closed
-port so the fail-closed path is visible.
+port so the fail-closed path is visible. Optional --tls-* is site mTLS.
 """
 
 from __future__ import annotations
@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import socket
+import ssl
 import time
 import urllib.error
 import urllib.request
@@ -36,7 +37,22 @@ def observation(robot_id: str, sequence: int, deadline_ms: int) -> dict:
     }
 
 
-def followthrough(url: str, payload: dict, timeout: float) -> str:
+def site_ssl(ca: str | None, cert: str | None, key: str | None) -> ssl.SSLContext | None:
+    if not ca and not cert and not key:
+        return None
+    if not (ca and cert and key):
+        raise SystemExit("--tls-ca, --tls-cert, and --tls-key must be set together")
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.verify_mode = ssl.CERT_REQUIRED
+    ctx.check_hostname = True
+    ctx.load_verify_locations(cafile=ca)
+    ctx.load_cert_chain(certfile=cert, keyfile=key)
+    return ctx
+
+
+def followthrough(
+    url: str, payload: dict, timeout: float, context: ssl.SSLContext | None
+) -> str:
     request = urllib.request.Request(
         url,
         data=json.dumps(payload).encode(),
@@ -44,7 +60,7 @@ def followthrough(url: str, payload: dict, timeout: float) -> str:
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with urllib.request.urlopen(request, timeout=timeout, context=context) as response:
             if response.status == 200:
                 chunk = json.loads(response.read().decode())
                 valid = chunk.get("valid_until")
@@ -55,7 +71,7 @@ def followthrough(url: str, payload: dict, timeout: float) -> str:
                 joints = chunk["steps"][0]["joint_positions"]
                 return f"CHUNK seq={chunk['in_response_to_sequence']} joints={joints}"
             return "SYSTEM1"
-    except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, OSError):
+    except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, OSError, ssl.SSLError):
         return "SYSTEM1"
 
 
@@ -75,6 +91,9 @@ def main() -> None:
     parser.add_argument("--hz", type=float, default=10.0)
     parser.add_argument("--deadline-ms", type=int, default=80)
     parser.add_argument("--timeout", type=float, default=0.2)
+    parser.add_argument("--tls-ca")
+    parser.add_argument("--tls-cert")
+    parser.add_argument("--tls-key")
     parser.add_argument(
         "--pull-cable",
         type=int,
@@ -82,6 +101,7 @@ def main() -> None:
         help="after this many beats, point at a closed port (0 disables)",
     )
     args = parser.parse_args()
+    context = site_ssl(args.tls_ca, args.tls_cert, args.tls_key)
     url = args.url
     period = 1.0 / args.hz if args.hz > 0 else 0.1
     for sequence in range(1, args.beats + 1):
@@ -92,6 +112,7 @@ def main() -> None:
             url,
             observation(args.robot_id, sequence, args.deadline_ms),
             args.timeout,
+            context,
         )
         print(f"{sequence} {line}")
         time.sleep(period)

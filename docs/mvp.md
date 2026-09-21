@@ -28,6 +28,8 @@ camera frames, joints, or actions.
 - Second robot on the same GPU only after p99 holds.
 - `--bind` / `--grpc-bind` are loopback or RFC1918 only, so the fleet
   reaches the GPU box without listening on a public address.
+- Optional mTLS on the robot-facing ports (`--listen-tls-*`) so camera
+  frames are not plaintext on the cell LAN.
 
 The HTTP node now waits `--batch-window-ms` (default 8 ms) to form a batch,
 coalesces to one observation per robot, and runs `Policy::infer_batch`.

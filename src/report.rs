@@ -84,12 +84,30 @@ pub fn spawn_reporter(
 }
 
 pub fn report_client(scheme: &str, tls: Option<&ReportTls>) -> Result<Client, String> {
-    let mut builder = Client::builder().no_proxy().tls_built_in_root_certs(false);
-    if scheme == "https" {
-        let tls = tls.ok_or_else(|| {
+    site_http_client(scheme, tls, None).map_err(|error| {
+        if error.contains("https requires a site CA") {
             "https --report-url requires --report-tls-ca, --report-tls-cert, and --report-tls-key"
-                .to_string()
-        })?;
+                .into()
+        } else if error.contains("TLS files require https") {
+            "report TLS files require an https --report-url".into()
+        } else {
+            error
+        }
+    })
+}
+
+pub fn site_http_client(
+    scheme: &str,
+    tls: Option<&ReportTls>,
+    timeout: Option<Duration>,
+) -> Result<Client, String> {
+    let mut builder = Client::builder().no_proxy().tls_built_in_root_certs(false);
+    if let Some(timeout) = timeout {
+        builder = builder.timeout(timeout);
+    }
+    if scheme == "https" {
+        let tls =
+            tls.ok_or_else(|| "https requires a site CA, client cert, and key".to_string())?;
         builder = builder
             .add_root_certificate(
                 reqwest::Certificate::from_pem(&tls.ca_pem).map_err(|error| error.to_string())?,
@@ -101,7 +119,7 @@ pub fn report_client(scheme: &str, tls: Option<&ReportTls>) -> Result<Client, St
                 reqwest::Identity::from_pem(&pem).map_err(|error| error.to_string())?
             });
     } else if tls.is_some() {
-        return Err("report TLS files require an https --report-url".into());
+        return Err("TLS files require https".into());
     }
     builder.build().map_err(|error| error.to_string())
 }
@@ -150,9 +168,7 @@ pub fn parse_site_bind(raw: &str) -> Result<SocketAddr, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        NodeReport, ReportTls, parse_site_bind, parse_site_http_url, report_client, spawn_reporter,
-    };
+    use super::{NodeReport, parse_site_bind, parse_site_http_url, report_client, spawn_reporter};
     use crate::app::App;
     use crate::config::Config;
     use crate::policy::HoldPolicy;
@@ -278,72 +294,14 @@ mod tests {
         assert!(report_client("http", None).is_ok());
     }
 
-    fn mint_site_certs() -> (ReportTls, rustls::ServerConfig) {
-        let _ = rustls::crypto::ring::default_provider().install_default();
-        let mut ca_params = rcgen::CertificateParams::default();
-        ca_params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
-        ca_params
-            .distinguished_name
-            .push(rcgen::DnType::CommonName, "site-ca");
-        let ca_key = rcgen::KeyPair::generate().unwrap();
-        let ca_cert = ca_params.self_signed(&ca_key).unwrap();
-
-        let mut server_params =
-            rcgen::CertificateParams::new(vec!["localhost".into(), "127.0.0.1".into()]).unwrap();
-        server_params
-            .distinguished_name
-            .push(rcgen::DnType::CommonName, "report-server");
-        let server_key = rcgen::KeyPair::generate().unwrap();
-        let server_cert = server_params
-            .signed_by(&server_key, &ca_cert, &ca_key)
-            .unwrap();
-
-        let mut client_params =
-            rcgen::CertificateParams::new(vec!["robot-inference".into()]).unwrap();
-        client_params
-            .distinguished_name
-            .push(rcgen::DnType::CommonName, "robot-inference");
-        let client_key = rcgen::KeyPair::generate().unwrap();
-        let client_cert = client_params
-            .signed_by(&client_key, &ca_cert, &ca_key)
-            .unwrap();
-
-        let mut roots = rustls::RootCertStore::empty();
-        roots
-            .add(rustls::pki_types::CertificateDer::from(
-                ca_cert.der().to_vec(),
-            ))
-            .unwrap();
-        let verifier = rustls::server::WebPkiClientVerifier::builder(std::sync::Arc::new(roots))
-            .build()
-            .unwrap();
-        let server_config = rustls::ServerConfig::builder()
-            .with_client_cert_verifier(verifier)
-            .with_single_cert(
-                vec![rustls::pki_types::CertificateDer::from(
-                    server_cert.der().to_vec(),
-                )],
-                rustls::pki_types::PrivateKeyDer::Pkcs8(
-                    rustls::pki_types::PrivatePkcs8KeyDer::from(server_key.serialize_der()),
-                ),
-            )
-            .unwrap();
-
-        let tls = ReportTls {
-            ca_pem: ca_cert.pem().into_bytes(),
-            cert_pem: client_cert.pem().into_bytes(),
-            key_pem: client_key.serialize_pem().into_bytes(),
-        };
-        (tls, server_config)
-    }
-
     #[tokio::test]
     async fn mtls_reporter_posts_lifecycle_only() {
         let inbox: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
-        let (tls, server_config) = mint_site_certs();
+        let (server_tls, client_tls) = crate::tls::mint_site_certs();
+        let server_config = crate::tls::rustls_server_config(&server_tls).unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        let acceptor = tokio_rustls::TlsAcceptor::from(std::sync::Arc::new(server_config));
+        let acceptor = tokio_rustls::TlsAcceptor::from(server_config);
         let inbox_server = Arc::clone(&inbox);
         tokio::spawn(async move {
             loop {
@@ -385,7 +343,7 @@ mod tests {
             "0.1.0".into(),
             Duration::from_millis(40),
             app,
-            Some(tls),
+            Some(client_tls),
         );
         let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
         let body = loop {

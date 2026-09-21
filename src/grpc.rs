@@ -41,8 +41,13 @@ pub async fn serve_grpc(
     addr: SocketAddr,
     app: App,
     shutdown: impl std::future::Future<Output = ()> + Send + 'static,
+    tls: Option<crate::report::ReportTls>,
 ) -> Result<(), tonic::transport::Error> {
-    tonic::transport::Server::builder()
+    let mut builder = tonic::transport::Server::builder();
+    if let Some(tls) = tls {
+        builder = builder.tls_config(crate::tls::grpc_identity(&tls))?;
+    }
+    builder
         .add_service(service(app))
         .serve_with_shutdown(addr, shutdown)
         .await
@@ -247,7 +252,7 @@ mod tests {
         let app = App::new(test_config(), Arc::new(HoldPolicy::default()));
         let serving = app.clone();
         tokio::spawn(async move {
-            serve_grpc(addr, serving, std::future::pending())
+            serve_grpc(addr, serving, std::future::pending(), None)
                 .await
                 .unwrap();
         });
@@ -296,7 +301,7 @@ mod tests {
         );
         let serving = app.clone();
         tokio::spawn(async move {
-            serve_grpc(addr, serving, std::future::pending())
+            serve_grpc(addr, serving, std::future::pending(), None)
                 .await
                 .unwrap();
         });
