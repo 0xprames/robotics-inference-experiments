@@ -55,13 +55,6 @@ impl Metrics {
         inner.consecutive_failures = inner.consecutive_failures.saturating_add(1);
     }
 
-    pub fn consecutive_failures(&self) -> u32 {
-        self.inner
-            .lock()
-            .expect("metrics lock")
-            .consecutive_failures
-    }
-
     pub fn sample_count(&self) -> usize {
         self.inner.lock().expect("metrics lock").latencies_us.len()
     }
@@ -198,8 +191,8 @@ mod tests {
         let metrics = Metrics::new();
         metrics.record_failure();
         metrics.record_failure();
-        assert_eq!(metrics.consecutive_failures(), 2);
+        assert_eq!(metrics.snapshot().consecutive_failures, 2);
         metrics.record_serve(Duration::from_micros(1));
-        assert_eq!(metrics.consecutive_failures(), 0);
+        assert_eq!(metrics.snapshot().consecutive_failures, 0);
     }
 }

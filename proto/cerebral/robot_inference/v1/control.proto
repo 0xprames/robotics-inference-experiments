@@ -53,12 +53,17 @@ message ActionStep {
 }
 
 // Control-plane messages must not carry cameras, joints, or actions.
+// Fleet mux gauges are allowed; they are counts and latencies only.
 message NodeReport {
   string node_id = 1;
   string node_version = 2;
   uint64 report_id = 3;
   RuntimeState state = 4;
   uint32 consecutive_failures = 5;
+  uint32 admitted_robots = 6;
+  uint32 last_batch_size = 7;
+  // Microseconds. Zero when there are no chunk samples yet.
+  uint64 p99_us = 8;
 }
 
 enum RuntimeState {

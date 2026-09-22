@@ -18,6 +18,13 @@ pub struct NodeReport {
     pub report_id: u64,
     pub state: String,
     pub consecutive_failures: u32,
+    #[serde(default)]
+    pub admitted_robots: u32,
+    #[serde(default)]
+    pub last_batch_size: u32,
+    /// Zero when there are no chunk samples yet.
+    #[serde(default)]
+    pub p99_us: u64,
 }
 
 /// PEM bundle for outbound mTLS. Observations are never part of this path.
@@ -51,6 +58,7 @@ pub fn spawn_reporter(
             ticker.tick().await;
             report_id += 1;
             let ready = app.policy.ready().await;
+            let snap = app.metrics.snapshot();
             let report = NodeReport {
                 node_id: node_id.clone(),
                 node_version: node_version.clone(),
@@ -60,7 +68,10 @@ pub fn spawn_reporter(
                 } else {
                     "unavailable".into()
                 },
-                consecutive_failures: app.metrics.consecutive_failures(),
+                consecutive_failures: snap.consecutive_failures,
+                admitted_robots: app.admission.admitted() as u32,
+                last_batch_size: snap.last_batch_size as u32,
+                p99_us: snap.p99_us.unwrap_or(0),
             };
             match client
                 .post(report_url.clone())
@@ -185,8 +196,13 @@ mod tests {
             report_id: 2,
             state: "ready".into(),
             consecutive_failures: 0,
+            admitted_robots: 1,
+            last_batch_size: 2,
+            p99_us: 4000,
         };
         let value = serde_json::to_value(&report).unwrap();
+        assert_eq!(value["admitted_robots"], 1);
+        assert_eq!(value["p99_us"], 4000);
         assert!(value.get("cameras").is_none());
         assert!(value.get("joints").is_none());
         assert!(value.get("proprioception").is_none());
@@ -202,6 +218,16 @@ mod tests {
             }))
             .is_err()
         );
+        let legacy: NodeReport = serde_json::from_value(serde_json::json!({
+            "node_id": "cell-1",
+            "node_version": "0.1.0",
+            "report_id": 1,
+            "state": "ready",
+            "consecutive_failures": 0
+        }))
+        .unwrap();
+        assert_eq!(legacy.admitted_robots, 0);
+        assert_eq!(legacy.p99_us, 0);
     }
 
     #[test]
@@ -261,6 +287,11 @@ mod tests {
             .unwrap();
         });
         let app = App::new(Config::default(), Arc::new(HoldPolicy::default()));
+        app.metrics.record_serve(Duration::from_millis(4));
+        assert_eq!(
+            app.admission.check("arm-01"),
+            crate::admission::Decision::Admit
+        );
         let url = format!("http://{addr}/v1/report");
         spawn_reporter(
             parse_site_http_url(&url).unwrap(),
@@ -283,9 +314,12 @@ mod tests {
         let report: NodeReport = serde_json::from_value(body.clone()).unwrap();
         assert_eq!(report.node_id, "cell-1");
         assert_eq!(report.state, "ready");
+        assert_eq!(report.admitted_robots, 1);
+        assert_eq!(report.p99_us, 4_000);
         assert!(body.get("cameras").is_none());
         assert!(body.get("jpeg").is_none());
         assert!(!body.to_string().contains("joint"));
+        assert!(!body.to_string().contains("arm-01"));
     }
 
     #[test]

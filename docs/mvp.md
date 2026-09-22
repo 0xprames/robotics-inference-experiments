@@ -50,8 +50,9 @@ when that sidecar is ready and digest-matched; otherwise the node stays on
 `--policy-url`. Candidate and current URLs are loopback HTTP or
 `unix:///path.sock`. `--policy-cmd` may spawn the sidecar; if the child
 dies the node stays fail-closed. There is no cloud failover. `--report-url` dials out with
-`NodeReport` (node id, version, report id, state, consecutive failures)
-and never cameras, joints, or actions. HTTPS `--report-url` requires
+`NodeReport` (node id, version, report id, state, consecutive failures,
+admitted robots, last batch size, p99 microseconds) and never cameras, joints,
+or actions. HTTPS `--report-url` requires
 `--report-tls-ca`, `--report-tls-cert`, and `--report-tls-key`. The node still
 does not listen for inbound management.
 
