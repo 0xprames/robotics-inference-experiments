@@ -21,6 +21,8 @@ pub struct Config {
     pub max_cameras: usize,
     /// Decoded JPEG bytes allowed per camera frame.
     pub max_jpeg_bytes: usize,
+    /// Drop a robot_id that has not observed in this long. Zero never forgets.
+    pub robot_idle: Duration,
 }
 
 impl Default for Config {
@@ -35,6 +37,7 @@ impl Default for Config {
             policy_timeout: Duration::from_millis(40),
             max_cameras: 8,
             max_jpeg_bytes: 512 * 1024,
+            robot_idle: Duration::from_secs(30),
         }
     }
 }

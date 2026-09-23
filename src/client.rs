@@ -79,6 +79,7 @@ mod tests {
             policy_timeout: Duration::from_millis(200),
             max_cameras: 8,
             max_jpeg_bytes: 512 * 1024,
+            robot_idle: Duration::ZERO,
         }
     }
 

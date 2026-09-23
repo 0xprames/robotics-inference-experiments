@@ -203,6 +203,7 @@ mod tests {
             policy_timeout: Duration::from_millis(200),
             max_cameras: 8,
             max_jpeg_bytes: 512 * 1024,
+            robot_idle: Duration::ZERO,
         }
     }
 
@@ -335,6 +336,27 @@ mod tests {
         assert!(String::from_utf8_lossy(&body).contains("p99 over budget"));
 
         let (status, _) = post_act_on(app, on_time_observation("arm-01", 2)).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn idle_robot_frees_the_warmup_slot() {
+        let app = router(Config {
+            warmup_robots: 1,
+            min_samples: 1000,
+            robot_idle: Duration::from_millis(40),
+            batch_window: Duration::from_millis(1),
+            ..test_config()
+        });
+
+        let (status, _) = post_act_on(app.clone(), on_time_observation("arm-01", 1)).await;
+        assert_eq!(status, StatusCode::OK);
+
+        let (status, _) = post_act_on(app.clone(), on_time_observation("arm-02", 1)).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let (status, _) = post_act_on(app, on_time_observation("arm-02", 1)).await;
         assert_eq!(status, StatusCode::OK);
     }
 

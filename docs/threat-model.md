@@ -37,7 +37,9 @@ A future control plane is not in the observation or action path.
 - Missing a deadline is unavailability of System 2, not a retry to a hosted model.
 - Control-plane messages, if enabled, carry node identity, lifecycle state,
   and fleet-mux gauges (admitted robot count, last batch size, p99
-  microseconds) — never cameras, joints, robot ids, or chunks. `--report-url`
+  microseconds) — never cameras, joints, robot ids, or chunks. Idle robots
+  are forgotten so the admitted count tracks the cell, not a historical
+  union of every `robot_id`. `--report-url`
   is outbound HTTP or HTTPS to loopback or RFC1918 and uses `NodeReport`.
   HTTPS requires a site CA plus client cert/key (mTLS); public WebPKI roots
   are not trusted.

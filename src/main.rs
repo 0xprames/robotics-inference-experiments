@@ -56,6 +56,9 @@ struct Cli {
     /// Decoded JPEG bytes allowed per camera.
     #[arg(long, default_value_t = 524288)]
     max_jpeg_bytes: usize,
+    /// Forget a robot_id after this many idle milliseconds. 0 never forgets.
+    #[arg(long, default_value_t = 30000)]
+    robot_idle_ms: u64,
     /// `hold` copies joints. `http` calls a loopback or unix VLA sidecar.
     #[arg(long, value_enum, default_value_t = PolicyKind::Hold)]
     policy: PolicyKind,
@@ -133,6 +136,7 @@ async fn main() -> Result<()> {
         policy_timeout: Duration::from_millis(cli.policy_timeout_ms),
         max_cameras: cli.max_cameras,
         max_jpeg_bytes: cli.max_jpeg_bytes,
+        robot_idle: Duration::from_millis(cli.robot_idle_ms),
     };
     let policy: Arc<dyn Policy> = match cli.policy {
         PolicyKind::Hold => Arc::new(HoldPolicy::default()),

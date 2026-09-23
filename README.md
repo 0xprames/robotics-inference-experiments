@@ -115,7 +115,9 @@ WebPKI roots are disabled.
 Observations that arrive in the same `--batch-window-ms` are inferred as one
 batch (one slot per robot). `/metrics` exposes p50/p99 of chunk latency with no
 observation bodies. A new `robot_id` past `--warmup-robots` is **503** until
-that p99 is at or under `--admit-p99-ms`. `/livez` stays up while the sidecar
+that p99 is at or under `--admit-p99-ms`. A silent `robot_id` is forgotten
+after `--robot-idle-ms` (default 30 s; 0 never forgets) so a departed arm
+does not keep a GPU slot. `/livez` stays up while the sidecar
 loads; `/readyz` is **503** until it answers. `--max-cameras` (default 8) and
 `--max-jpeg-bytes` (default 512KiB) reject a frame flood with **400**; the
 error body does not echo JPEG bytes.
@@ -132,7 +134,7 @@ same observation/chunk contract without a persistent stream.
 ## Status
 
 Fake: GR00T/π0/TensorRT weights, ROS2, RF schedule. Real: deadline drop,
-windowed fleet batching, p50/p99, p99 admission gate, loopback HTTP or
+windowed fleet batching, p50/p99, p99 admission gate, idle robot eviction, loopback HTTP or
 Unix-socket sidecar, digest-pinned local artifacts, local candidate rollback,
 outbound NodeReport (optional mTLS, fleet mux gauges), streaming gRPC Control, robot loop
 fail-closed to System 1, expired-chunk drop, bounded camera frames,
