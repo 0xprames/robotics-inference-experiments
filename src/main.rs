@@ -38,6 +38,9 @@ struct Cli {
     /// Maximum robots inferred together.
     #[arg(long, default_value_t = 8)]
     max_batch: usize,
+    /// In-flight observations the node will queue. Overflow is 204 / silence.
+    #[arg(long, default_value_t = 256)]
+    queue_depth: usize,
     /// Refuse a new robot while chunk p99 exceeds this many milliseconds.
     #[arg(long, default_value_t = 25)]
     admit_p99_ms: u64,
@@ -132,7 +135,7 @@ async fn main() -> Result<()> {
         admit_p99: Duration::from_millis(cli.admit_p99_ms),
         min_samples: cli.min_samples,
         warmup_robots: cli.warmup_robots,
-        queue_depth: 256,
+        queue_depth: cli.queue_depth,
         policy_timeout: Duration::from_millis(cli.policy_timeout_ms),
         max_cameras: cli.max_cameras,
         max_jpeg_bytes: cli.max_jpeg_bytes,

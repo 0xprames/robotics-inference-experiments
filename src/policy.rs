@@ -49,6 +49,13 @@ pub struct HoldPolicy {
     pub delay: Duration,
 }
 
+#[cfg(test)]
+#[derive(Clone)]
+pub(crate) struct GatePolicy {
+    pub entered: std::sync::Arc<tokio::sync::Notify>,
+    pub hold: std::sync::Arc<tokio::sync::Mutex<()>>,
+}
+
 #[async_trait]
 impl Policy for HoldPolicy {
     async fn infer_batch(
@@ -62,6 +69,20 @@ impl Policy for HoldPolicy {
         if !self.delay.is_zero() {
             tokio::time::sleep(self.delay).await;
         }
+        observations.iter().map(hold_chunk).collect()
+    }
+}
+
+#[cfg(test)]
+#[async_trait]
+impl Policy for GatePolicy {
+    async fn infer_batch(
+        &self,
+        observations: &[Observation],
+        _timeout: Duration,
+    ) -> Vec<ActionChunk> {
+        self.entered.notify_one();
+        let _guard = self.hold.lock().await;
         observations.iter().map(hold_chunk).collect()
     }
 }

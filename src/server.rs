@@ -122,13 +122,15 @@ async fn act(State(app): State<App>, body: Bytes) -> impl IntoResponse {
         return json_error(StatusCode::SERVICE_UNAVAILABLE, "p99 over budget");
     }
 
+    let robot_id = observation.robot_id.clone();
+    let sequence = observation.sequence;
     match app.batcher.submit(observation).await {
         Ok(ActOutcome::Chunk(chunk)) => (StatusCode::OK, Json(chunk)).into_response(),
         Ok(ActOutcome::Late { robot_id, sequence }) => late_response(&robot_id, sequence),
-        Err(SubmitError::Backpressure) => {
-            json_error(StatusCode::SERVICE_UNAVAILABLE, "backpressure")
+        Err(SubmitError::Backpressure) | Err(SubmitError::Canceled) => {
+            app.metrics.record_backpressure();
+            late_response(&robot_id, sequence)
         }
-        Err(SubmitError::Canceled) => json_error(StatusCode::SERVICE_UNAVAILABLE, "canceled"),
     }
 }
 
@@ -166,7 +168,8 @@ mod tests {
     use serde_json::{Value, json};
     use tower::ServiceExt;
 
-    use super::{router, router_with_policy};
+    use super::{router, router_from_app, router_with_policy};
+    use crate::app::App;
     use crate::config::Config;
     use crate::policy::HoldPolicy;
 
@@ -358,6 +361,89 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(50)).await;
         let (status, _) = post_act_on(app, on_time_observation("arm-02", 1)).await;
         assert_eq!(status, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn full_queue_is_system1() {
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let hold = Arc::new(tokio::sync::Mutex::new(()));
+        let guard = hold.lock().await;
+        let app_state = App::new(
+            Config {
+                queue_depth: 1,
+                batch_window: Duration::from_millis(1),
+                warmup_robots: 8,
+                ..test_config()
+            },
+            Arc::new(crate::policy::GatePolicy {
+                entered: Arc::clone(&entered),
+                hold: Arc::clone(&hold),
+            }),
+        );
+        let app = router_from_app(app_state.clone());
+
+        let first = tokio::spawn({
+            let app = app.clone();
+            async move { post_act_on(app, on_time_observation("arm-01", 1)).await }
+        });
+        entered.notified().await;
+
+        let extras: Vec<_> = (2..=6)
+            .map(|i| {
+                let app = app.clone();
+                tokio::spawn(async move {
+                    post_act_on(app, on_time_observation(&format!("arm-{i:02}"), 1)).await
+                })
+            })
+            .collect();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
+        loop {
+            if app_state.metrics.snapshot().backpressure >= 1 {
+                break;
+            }
+            if tokio::time::Instant::now() > deadline {
+                panic!("queue never overflowed");
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        drop(guard);
+
+        let (first_status, _) = first.await.unwrap();
+        assert_eq!(first_status, StatusCode::OK);
+        let mut overflow = 0;
+        for extra in extras {
+            let (status, body) = extra.await.unwrap();
+            if status == StatusCode::NO_CONTENT {
+                overflow += 1;
+                assert!(body.is_empty());
+            } else {
+                assert_eq!(status, StatusCode::OK);
+            }
+        }
+        assert!(overflow >= 1);
+
+        let metrics = app
+            .oneshot(
+                Request::builder()
+                    .uri("/metrics")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let text = String::from_utf8(
+            metrics
+                .into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(text.contains("robot_inference_backpressure_total"));
+        assert!(!text.contains("robot_inference_backpressure_total 0"));
+        assert!(!text.contains("arm-"));
     }
 
     #[tokio::test]

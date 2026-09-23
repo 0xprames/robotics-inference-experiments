@@ -93,9 +93,9 @@ cargo test
 
 `POST /v1/act` accepts one observation JSON document and returns an action
 chunk, or **204** if the deadline has already passed, the sidecar timed out,
-the sidecar is down, or the returned chunk's `valid_until` has already
-expired. `Control` on `--grpc-bind` is the same contract as a
-bidi stream: a late or expired observation is silence, not a queued chunk. Unknown fields
+the sidecar is down, the returned chunk's `valid_until` has already
+expired, or the GPU queue (`--queue-depth`) is full. `Control` on `--grpc-bind` is the same contract as a
+bidi stream: a late, expired, or overflowed observation is silence, not a queued chunk. Unknown fields
 (including any `upstream` provider) are rejected. `--policy hold` copies current
 joint positions into a one-step chunk. `--policy http` forwards a batch to a
 loopback or Unix-socket VLA; non-loopback HTTP URLs are rejected at startup.
@@ -113,7 +113,9 @@ robots, last batch size, p99) — never cameras or joints. HTTPS reports require
 WebPKI roots are disabled.
 
 Observations that arrive in the same `--batch-window-ms` are inferred as one
-batch (one slot per robot). `/metrics` exposes p50/p99 of chunk latency with no
+batch (one slot per robot). `--queue-depth` (default 256) bounds in-flight
+observations; overflow is **204** / stream silence so the robot stays on
+System 1 instead of retrying into a full GPU. `/metrics` exposes p50/p99 of chunk latency with no
 observation bodies. A new `robot_id` past `--warmup-robots` is **503** until
 that p99 is at or under `--admit-p99-ms`. A silent `robot_id` is forgotten
 after `--robot-idle-ms` (default 30 s; 0 never forgets) so a departed arm
@@ -134,7 +136,7 @@ same observation/chunk contract without a persistent stream.
 ## Status
 
 Fake: GR00T/π0/TensorRT weights, ROS2, RF schedule. Real: deadline drop,
-windowed fleet batching, p50/p99, p99 admission gate, idle robot eviction, loopback HTTP or
+windowed fleet batching, p50/p99, p99 admission gate, idle robot eviction, queue backpressure, loopback HTTP or
 Unix-socket sidecar, digest-pinned local artifacts, local candidate rollback,
 outbound NodeReport (optional mTLS, fleet mux gauges), streaming gRPC Control, robot loop
 fail-closed to System 1, expired-chunk drop, bounded camera frames,

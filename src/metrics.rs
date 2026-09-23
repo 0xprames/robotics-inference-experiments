@@ -15,6 +15,7 @@ struct Inner {
     latencies_us: VecDeque<u64>,
     served: u64,
     late_drops: u64,
+    backpressure: u64,
     superseded: u64,
     batches: u64,
     last_batch_size: u64,
@@ -38,6 +39,10 @@ impl Metrics {
 
     pub fn record_drop(&self) {
         self.inner.lock().expect("metrics lock").late_drops += 1;
+    }
+
+    pub fn record_backpressure(&self) {
+        self.inner.lock().expect("metrics lock").backpressure += 1;
     }
 
     pub fn record_superseded(&self) {
@@ -68,6 +73,7 @@ impl Metrics {
         Snapshot {
             served: inner.served,
             late_drops: inner.late_drops,
+            backpressure: inner.backpressure,
             superseded: inner.superseded,
             batches: inner.batches,
             last_batch_size: inner.last_batch_size,
@@ -101,6 +107,9 @@ robot_inference_served_total {served}
 # HELP robot_inference_late_drops_total Observations dropped after the deadline.
 # TYPE robot_inference_late_drops_total counter
 robot_inference_late_drops_total {drops}
+# HELP robot_inference_backpressure_total Observations refused because the GPU queue was full.
+# TYPE robot_inference_backpressure_total counter
+robot_inference_backpressure_total {backpressure}
 # HELP robot_inference_superseded_total Observations replaced by a newer sequence in the same tick.
 # TYPE robot_inference_superseded_total counter
 robot_inference_superseded_total {superseded}
@@ -120,6 +129,7 @@ robot_inference_admitted_robots {admitted}
             count = snap.sample_count,
             served = snap.served,
             drops = snap.late_drops,
+            backpressure = snap.backpressure,
             superseded = snap.superseded,
             batches = snap.batches,
             batch_size = snap.last_batch_size,
@@ -138,6 +148,7 @@ robot_inference_admitted_robots {admitted}
 pub struct Snapshot {
     pub served: u64,
     pub late_drops: u64,
+    pub backpressure: u64,
     pub superseded: u64,
     pub batches: u64,
     pub last_batch_size: u64,
@@ -181,6 +192,7 @@ mod tests {
         metrics.record_serve(Duration::from_micros(12));
         let text = metrics.prometheus(1);
         assert!(text.contains("quantile=\"0.99\""));
+        assert!(text.contains("robot_inference_backpressure_total 0"));
         assert!(!text.contains("jpeg"));
         assert!(!text.contains("joint"));
         assert!(!text.contains("arm-"));

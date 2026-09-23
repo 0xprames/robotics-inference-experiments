@@ -13,7 +13,7 @@ pub struct Config {
     pub min_samples: usize,
     /// Robots admitted before the p99 gate applies. Default 1.
     pub warmup_robots: usize,
-    /// In-flight observations the node will queue.
+    /// In-flight observations the node will queue. Overflow fails closed.
     pub queue_depth: usize,
     /// Cap on sidecar / policy time for a batch (also clamped to the earliest deadline).
     pub policy_timeout: Duration,

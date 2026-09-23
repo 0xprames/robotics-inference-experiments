@@ -10,7 +10,7 @@ use tracing::info;
 
 use crate::admission::Decision;
 use crate::app::App;
-use crate::batcher::ActOutcome;
+use crate::batcher::{ActOutcome, SubmitError};
 use crate::policy::is_late;
 use crate::protocol::{
     ActionChunk, ActionStep, CameraFrame, Observation, Proprioception, check_frames,
@@ -111,9 +111,8 @@ impl RobotInference for ControlService {
                         }
                     }
                     Ok(ActOutcome::Late { .. }) => {}
-                    Err(_) => {
-                        let _ = tx.send(Err(Status::unavailable("backpressure"))).await;
-                        break;
+                    Err(SubmitError::Backpressure) | Err(SubmitError::Canceled) => {
+                        app.metrics.record_backpressure();
                     }
                 }
             }
@@ -318,6 +317,80 @@ mod tests {
         let request = Request::new(tokio_stream::iter([observation]));
         let mut outbound = client.control(request).await.unwrap().into_inner();
         assert!(outbound.next().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn full_queue_stream_stays_silent() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(listener);
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let hold = Arc::new(tokio::sync::Mutex::new(()));
+        let guard = hold.lock().await;
+        let app = App::new(
+            Config {
+                queue_depth: 1,
+                batch_window: Duration::from_millis(1),
+                ..test_config()
+            },
+            Arc::new(crate::policy::GatePolicy {
+                entered: Arc::clone(&entered),
+                hold: Arc::clone(&hold),
+            }),
+        );
+        let serving = app.clone();
+        tokio::spawn(async move {
+            serve_grpc(addr, serving, std::future::pending(), None)
+                .await
+                .unwrap();
+        });
+        tokio::time::sleep(Duration::from_millis(30)).await;
+
+        let mut first = client(addr).await;
+        let first_task = tokio::spawn(async move {
+            let request = Request::new(tokio_stream::iter([proto_observation("arm-01", 1, false)]));
+            let mut outbound = first.control(request).await.unwrap().into_inner();
+            outbound.next().await
+        });
+        entered.notified().await;
+
+        let extras: Vec<_> = (2..=6)
+            .map(|i| {
+                tokio::spawn(async move {
+                    let mut client = client(addr).await;
+                    let request = Request::new(tokio_stream::iter([proto_observation(
+                        &format!("arm-{i:02}"),
+                        1,
+                        false,
+                    )]));
+                    let mut outbound = client.control(request).await.unwrap().into_inner();
+                    outbound.next().await
+                })
+            })
+            .collect();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            if app.metrics.snapshot().backpressure >= 1 {
+                break;
+            }
+            if tokio::time::Instant::now() > deadline {
+                panic!("queue never overflowed");
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        drop(guard);
+
+        let first_chunk = first_task.await.unwrap().unwrap();
+        assert!(first_chunk.is_ok());
+        let mut silent = 0;
+        for extra in extras {
+            match extra.await.unwrap() {
+                None => silent += 1,
+                Some(Ok(_)) => {}
+                Some(Err(status)) => panic!("Control stream must not error: {status}"),
+            }
+        }
+        assert!(silent >= 1);
     }
 
     #[tokio::test]

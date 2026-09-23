@@ -29,6 +29,8 @@ camera frames, joints, or actions.
 - A robot_id that goes silent for `--robot-idle-ms` (default 30 s; 0 never
   forgets) is dropped from the admitted set so a departed arm does not keep
   a GPU slot.
+- A full `--queue-depth` fails closed (HTTP 204 / Control silence). The
+  robot stays on System 1; it does not retry into a saturated GPU.
 - `--bind` / `--grpc-bind` are loopback or RFC1918 only, so the fleet
   reaches the GPU box without listening on a public address.
 - Optional mTLS on the robot-facing ports (`--listen-tls-*`) so camera
@@ -40,6 +42,7 @@ coalesces to one observation per robot, and runs `Policy::infer_batch`.
 first robot immediately; further robots get 503 until chunk p99 is under
 `--admit-p99-ms`. An admitted robot that stops sending observations is
 forgotten after `--robot-idle-ms` so the next arm can take the slot.
+`--queue-depth` (default 256) bounds the in-flight queue; overflow is 204.
 
 ## Milestone 3: managed site
 
