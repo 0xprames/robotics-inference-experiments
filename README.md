@@ -139,4 +139,5 @@ fail-closed to System 1, expired-chunk drop, bounded camera frames,
 supervised local sidecar, site-LAN bind (no 0.0.0.0), optional robot mTLS,
 fail-closed 204 / stream silence, no upstream field.
 
-See [`docs/mvp.md`](docs/mvp.md) and [`docs/threat-model.md`](docs/threat-model.md).
+See [`docs/mvp.md`](docs/mvp.md), [`docs/threat-model.md`](docs/threat-model.md),
+and [`docs/competitors.md`](docs/competitors.md).
