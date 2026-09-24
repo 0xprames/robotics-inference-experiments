@@ -122,6 +122,19 @@ async fn act(State(app): State<App>, body: Bytes) -> impl IntoResponse {
         return json_error(StatusCode::SERVICE_UNAVAILABLE, "p99 over budget");
     }
 
+    if !app
+        .admission
+        .accept_sequence(&observation.robot_id, observation.sequence)
+    {
+        info!(
+            robot_id = %observation.robot_id,
+            sequence = observation.sequence,
+            "dropped rewound sequence"
+        );
+        app.metrics.record_rewind();
+        return late_response(&observation.robot_id, observation.sequence);
+    }
+
     let robot_id = observation.robot_id.clone();
     let sequence = observation.sequence;
     match app.batcher.submit(observation).await {
@@ -258,6 +271,43 @@ mod tests {
         let (status, body) = post_act(late_observation()).await;
         assert_eq!(status, StatusCode::NO_CONTENT);
         assert!(body.is_empty());
+    }
+
+    #[tokio::test]
+    async fn rewound_sequence_is_system1() {
+        let app = router(test_config());
+        let (status, _) = post_act_on(app.clone(), on_time_observation("arm-01", 2)).await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, body) = post_act_on(app.clone(), on_time_observation("arm-01", 1)).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert!(body.is_empty());
+        let (status, _) = post_act_on(app.clone(), on_time_observation("arm-01", 2)).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (status, _) = post_act_on(app.clone(), on_time_observation("arm-01", 3)).await;
+        assert_eq!(status, StatusCode::OK);
+
+        let metrics = app
+            .oneshot(
+                Request::builder()
+                    .uri("/metrics")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let text = String::from_utf8(
+            metrics
+                .into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(text.contains("robot_inference_rewound_total 2"));
+        assert!(!text.contains("arm-"));
+        assert!(!text.contains("jpeg"));
     }
 
     #[tokio::test]

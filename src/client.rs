@@ -533,4 +533,24 @@ mod tests {
             Followthrough::System1 => panic!("stream must survive silence"),
         }
     }
+
+    #[tokio::test]
+    async fn control_session_drops_rewound_sequence() {
+        let addr = serve_control(None).await;
+        let client =
+            ControlClient::new(&format!("http://{addr}"), Duration::from_millis(200)).unwrap();
+        let mut session = client.session().await.expect("session");
+        match session.followthrough(&beat(2, false)).await {
+            Followthrough::Chunk(chunk) => assert_eq!(chunk.in_response_to_sequence, 2),
+            Followthrough::System1 => panic!("expected chunk"),
+        }
+        assert_eq!(
+            session.followthrough(&beat(1, false)).await,
+            Followthrough::System1
+        );
+        match session.followthrough(&beat(3, false)).await {
+            Followthrough::Chunk(chunk) => assert_eq!(chunk.in_response_to_sequence, 3),
+            Followthrough::System1 => panic!("stream must survive rewind"),
+        }
+    }
 }

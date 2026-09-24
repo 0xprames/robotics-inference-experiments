@@ -104,6 +104,18 @@ impl RobotInference for ControlService {
                     );
                     continue;
                 }
+                if !app
+                    .admission
+                    .accept_sequence(&observation.robot_id, observation.sequence)
+                {
+                    info!(
+                        robot_id = %observation.robot_id,
+                        sequence = observation.sequence,
+                        "dropped rewound sequence"
+                    );
+                    app.metrics.record_rewind();
+                    continue;
+                }
                 match app.batcher.submit(observation).await {
                     Ok(ActOutcome::Chunk(chunk)) => {
                         if tx.send(Ok(action_chunk_to_proto(&chunk))).await.is_err() {

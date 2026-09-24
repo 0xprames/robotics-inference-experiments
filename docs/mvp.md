@@ -33,6 +33,8 @@ camera frames, joints, or actions.
 - A robot_id that goes silent for `--robot-idle-ms` (default 30 s; 0 never
   forgets) is dropped from the admitted set so a departed arm does not keep
   a GPU slot.
+- Sequence numbers on an admitted robot must strictly increase. A replay
+  or rewind is 204 / Control silence (System 1), not a second chunk.
 - A full `--queue-depth` fails closed (HTTP 204 / Control silence). The
   robot stays on System 1; it does not retry into a saturated GPU.
 - `--bind` / `--grpc-bind` are loopback or RFC1918 only, so the fleet
@@ -48,6 +50,7 @@ first robot immediately; further robots get 503 until chunk p99 is under
 `--admit-p99-ms`. An admitted robot that stops sending observations is
 forgotten after `--robot-idle-ms` so the next arm can take the slot.
 `--queue-depth` (default 256) bounds the in-flight queue; overflow is 204.
+A replayed or rewound `sequence` on the same `robot_id` is also 204.
 
 ## Milestone 3: managed site
 
