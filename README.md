@@ -74,7 +74,8 @@ cargo run --release -- --bind 127.0.0.1:8080 --policy http \
 `examples/openpi_bridge.py` is the generation adapter: our `/v1/infer` in,
 an OpenPI-shaped `{state, images}` payload out on loopback (`--backend hold`
 or `http://127.0.0.1:...`). InstinctFlash / π0 sit behind that pin; the robot
-still talks `/v1/act`. Non-loopback backends are rejected.
+still talks `/v1/act`. Non-loopback backends are rejected at startup. A down
+loopback generator is not-ready and returns no chunks (onboard System 1).
 
 ```sh
 cargo run --release -- --bind 127.0.0.1:8080 --policy http \

@@ -162,7 +162,7 @@ def infer_one(observation: dict, backend: str) -> dict | None:
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=0.2) as response:
+        with urllib.request.urlopen(request, timeout=1.0) as response:
             body = json.loads(response.read().decode())
     except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, OSError, json.JSONDecodeError):
         return None

@@ -114,7 +114,10 @@ mod tests {
     use crate::policy::Policy;
     use crate::protocol::{Observation, Proprioception};
     use crate::runtime::HttpPolicy;
+    use axum::{Json, Router, extract::State, routing::post};
     use chrono::Utc;
+    use serde_json::{Value, json};
+    use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
     fn observation() -> Observation {
@@ -152,6 +155,24 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         panic!("spawned sidecar was not ready");
+    }
+
+    fn openpi_script() -> String {
+        format!("{}/examples/openpi_bridge.py", env!("CARGO_MANIFEST_DIR"))
+    }
+
+    fn spawn_openpi_bridge(sock: &std::path::Path, backend: &str) -> SupervisedPolicy<HttpPolicy> {
+        let child = SidecarChild::spawn(&[
+            "python3".into(),
+            openpi_script(),
+            "--bind".into(),
+            format!("unix://{}", sock.display()),
+            "--backend".into(),
+            backend.into(),
+        ])
+        .unwrap();
+        let inner = HttpPolicy::new(&format!("unix://{}", sock.display())).unwrap();
+        SupervisedPolicy::new(inner, child)
     }
 
     #[test]
@@ -207,24 +228,92 @@ mod tests {
     async fn spawned_openpi_bridge_returns_chunks() {
         let sock = unique_sock();
         let _ = std::fs::remove_file(&sock);
-        let script = format!("{}/examples/openpi_bridge.py", env!("CARGO_MANIFEST_DIR"));
-        let child = SidecarChild::spawn(&[
-            "python3".into(),
-            script,
-            "--bind".into(),
-            format!("unix://{}", sock.display()),
-            "--backend".into(),
-            "hold".into(),
-        ])
-        .unwrap();
-        let inner = HttpPolicy::new(&format!("unix://{}", sock.display())).unwrap();
-        let policy = SupervisedPolicy::new(inner, child);
+        let policy = spawn_openpi_bridge(&sock, "hold");
         wait_ready(&policy).await;
         let chunks = policy
             .infer_batch(&[observation()], Duration::from_secs(1))
             .await;
         assert_eq!(chunks[0].steps[0].joint_positions, vec![0.2]);
         let _ = std::fs::remove_file(&sock);
+    }
+
+    #[tokio::test]
+    async fn openpi_http_backend_feeds_chunks() {
+        let seen = Arc::new(Mutex::new(None::<Value>));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let inbox = Arc::clone(&seen);
+        tokio::spawn(async move {
+            axum::serve(
+                listener,
+                Router::new()
+                    .route("/infer", post(openpi_infer))
+                    .with_state(inbox),
+            )
+            .await
+            .unwrap();
+        });
+        let sock = unique_sock();
+        let _ = std::fs::remove_file(&sock);
+        let policy = spawn_openpi_bridge(&sock, &format!("http://{addr}/infer"));
+        wait_ready(&policy).await;
+        let chunks = policy
+            .infer_batch(&[observation()], Duration::from_secs(1))
+            .await;
+        assert_eq!(chunks[0].steps[0].joint_positions, vec![9.0, 8.0]);
+        let payload = seen.lock().expect("inbox").clone().expect("payload");
+        assert!(payload.get("robot_id").is_none());
+        assert!(payload.get("deadline_at").is_none());
+        assert!(payload.get("state").is_some());
+        assert!(!payload.to_string().contains("arm-01"));
+        let _ = std::fs::remove_file(&sock);
+    }
+
+    async fn openpi_infer(
+        State(seen): State<Arc<Mutex<Option<Value>>>>,
+        Json(body): Json<Value>,
+    ) -> Json<Value> {
+        *seen.lock().expect("inbox") = Some(body);
+        Json(json!({"actions": [[9.0, 8.0]]}))
+    }
+
+    #[tokio::test]
+    async fn openpi_down_backend_fails_closed() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(listener);
+        let sock = unique_sock();
+        let _ = std::fs::remove_file(&sock);
+        let policy = spawn_openpi_bridge(&sock, &format!("http://{addr}/infer"));
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        while tokio::time::Instant::now() < deadline {
+            if std::path::Path::new(&sock).exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!policy.ready().await);
+        let chunks = policy
+            .infer_batch(&[observation()], Duration::from_millis(200))
+            .await;
+        assert!(chunks.is_empty());
+        let _ = std::fs::remove_file(&sock);
+    }
+
+    #[tokio::test]
+    async fn openpi_cloud_backend_fails_closed() {
+        let sock = unique_sock();
+        let _ = std::fs::remove_file(&sock);
+        let policy = spawn_openpi_bridge(&sock, "http://8.8.8.8:80/infer");
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(!policy.ready().await);
+        let chunks = policy
+            .infer_batch(&[observation()], Duration::from_millis(50))
+            .await;
+        assert!(chunks.is_empty());
+        let _ = std::fs::remove_file(&sock);
+        assert!(!std::path::Path::new(&sock).exists());
     }
 
     #[tokio::test]
