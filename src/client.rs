@@ -1,8 +1,14 @@
+use std::sync::Mutex;
 use std::time::Duration;
 
 use chrono::Utc;
 use reqwest::StatusCode;
+use tokio_stream::StreamExt;
+use tonic::Request;
+use tonic::transport::{Certificate, Channel, ClientTlsConfig, Identity};
 
+use crate::grpc::pb::robot_inference_client::RobotInferenceClient;
+use crate::grpc::{action_chunk_from_proto, observation_to_proto};
 use crate::policy::is_stale;
 use crate::protocol::{ActionChunk, Observation};
 use crate::report::parse_site_http_url;
@@ -59,13 +65,102 @@ impl ActClient {
     }
 }
 
+/// Robot-side `Control` stream. Silence, error, stale, and disconnect are System 1.
+pub struct ControlClient {
+    endpoint: tonic::transport::Endpoint,
+    timeout: Duration,
+    channel: Mutex<Option<Channel>>,
+}
+
+impl ControlClient {
+    pub fn new(raw_url: &str, timeout: Duration) -> Result<Self, String> {
+        Self::with_tls(raw_url, timeout, None)
+    }
+
+    pub fn with_tls(
+        raw_url: &str,
+        timeout: Duration,
+        tls: Option<crate::report::ReportTls>,
+    ) -> Result<Self, String> {
+        let url = parse_site_http_url(raw_url)?;
+        let mut endpoint = Channel::from_shared(url.to_string())
+            .map_err(|error| error.to_string())?
+            .connect_timeout(timeout)
+            .timeout(timeout);
+        if url.scheme() == "https" {
+            let tls =
+                tls.ok_or_else(|| "https requires a site CA, client cert, and key".to_string())?;
+            let _ = rustls::crypto::ring::default_provider().install_default();
+            let host = url.host_str().unwrap_or("localhost").to_string();
+            endpoint = endpoint
+                .tls_config(
+                    ClientTlsConfig::new()
+                        .domain_name(host)
+                        .ca_certificate(Certificate::from_pem(&tls.ca_pem))
+                        .identity(Identity::from_pem(&tls.cert_pem, &tls.key_pem)),
+                )
+                .map_err(|error| error.to_string())?;
+        } else if tls.is_some() {
+            return Err("TLS files require https".into());
+        }
+        Ok(Self {
+            endpoint,
+            timeout,
+            channel: Mutex::new(None),
+        })
+    }
+
+    /// One observation on `Control`. Silence, timeout, and disconnect are System 1.
+    pub async fn followthrough(&self, observation: &Observation) -> Followthrough {
+        match tokio::time::timeout(self.timeout, self.control_once(observation)).await {
+            Ok(Followthrough::Chunk(chunk)) if !is_stale(&chunk, Utc::now()) => {
+                Followthrough::Chunk(chunk)
+            }
+            _ => Followthrough::System1,
+        }
+    }
+
+    async fn control_once(&self, observation: &Observation) -> Followthrough {
+        let channel = match self.channel().await {
+            Some(channel) => channel,
+            None => return Followthrough::System1,
+        };
+        let mut client = RobotInferenceClient::new(channel);
+        let request = Request::new(tokio_stream::iter([observation_to_proto(observation)]));
+        let mut outbound = match client.control(request).await {
+            Ok(response) => response.into_inner(),
+            Err(_) => return Followthrough::System1,
+        };
+        match outbound.next().await {
+            Some(Ok(chunk)) => match action_chunk_from_proto(chunk) {
+                Some(chunk) if !is_stale(&chunk, Utc::now()) => Followthrough::Chunk(chunk),
+                _ => Followthrough::System1,
+            },
+            _ => Followthrough::System1,
+        }
+    }
+
+    async fn channel(&self) -> Option<Channel> {
+        if let Some(channel) = self.channel.lock().expect("control channel").clone() {
+            return Some(channel);
+        }
+        let channel = self.endpoint.connect().await.ok()?;
+        *self.channel.lock().expect("control channel") = Some(channel.clone());
+        Some(channel)
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{ActClient, Followthrough};
+    use super::{ActClient, ControlClient, Followthrough};
+    use crate::app::App;
     use crate::config::Config;
+    use crate::policy::HoldPolicy;
     use crate::protocol::{Observation, Proprioception};
     use crate::server::router;
     use chrono::Utc;
+    use std::net::SocketAddr;
+    use std::sync::Arc;
     use std::time::Duration;
 
     fn test_config() -> Config {
@@ -240,6 +335,99 @@ mod tests {
         });
         let client =
             ActClient::new(&format!("http://{addr}/v1/act"), Duration::from_millis(80)).unwrap();
+        assert_eq!(
+            client.followthrough(&observation(false)).await,
+            Followthrough::System1
+        );
+    }
+
+    async fn serve_control(tls: Option<crate::report::ReportTls>) -> SocketAddr {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(listener);
+        let app = App::new(test_config(), Arc::new(HoldPolicy::default()));
+        tokio::spawn(async move {
+            crate::grpc::serve_grpc(addr, app, std::future::pending(), tls)
+                .await
+                .unwrap();
+        });
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        addr
+    }
+
+    #[test]
+    fn control_rejects_cloud_url() {
+        assert!(
+            ControlClient::new("http://api.openai.com:443", Duration::from_millis(50)).is_err()
+        );
+    }
+
+    #[test]
+    fn https_control_without_mtls_fails_closed() {
+        assert!(ControlClient::new("https://127.0.0.1:50051", Duration::from_millis(50)).is_err());
+    }
+
+    #[tokio::test]
+    async fn on_time_control_follows_chunk() {
+        let addr = serve_control(None).await;
+        let client = ControlClient::new(&format!("http://{addr}"), Duration::from_secs(1)).unwrap();
+        match client.followthrough(&observation(false)).await {
+            Followthrough::Chunk(chunk) => {
+                assert_eq!(chunk.in_response_to_sequence, 1);
+                assert_eq!(chunk.steps[0].joint_positions[0], 0.2);
+            }
+            Followthrough::System1 => panic!("expected chunk"),
+        }
+    }
+
+    #[tokio::test]
+    async fn late_control_is_system1() {
+        let addr = serve_control(None).await;
+        let client = ControlClient::new(&format!("http://{addr}"), Duration::from_secs(1)).unwrap();
+        assert_eq!(
+            client.followthrough(&observation(true)).await,
+            Followthrough::System1
+        );
+    }
+
+    #[tokio::test]
+    async fn dead_control_is_system1() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(listener);
+        let client =
+            ControlClient::new(&format!("http://{addr}"), Duration::from_millis(80)).unwrap();
+        assert_eq!(
+            client.followthrough(&observation(false)).await,
+            Followthrough::System1
+        );
+    }
+
+    #[tokio::test]
+    async fn mtls_control_follows_chunk() {
+        let (server_tls, client_tls) = crate::tls::mint_site_certs();
+        let addr = serve_control(Some(server_tls)).await;
+        let client = ControlClient::with_tls(
+            &format!("https://localhost:{}", addr.port()),
+            Duration::from_secs(1),
+            Some(client_tls),
+        )
+        .unwrap();
+        match client.followthrough(&observation(false)).await {
+            Followthrough::Chunk(chunk) => {
+                assert_eq!(chunk.in_response_to_sequence, 1);
+                assert_eq!(chunk.steps[0].joint_positions[0], 0.2);
+            }
+            Followthrough::System1 => panic!("expected chunk"),
+        }
+    }
+
+    #[tokio::test]
+    async fn plaintext_control_to_mtls_is_system1() {
+        let (server_tls, _) = crate::tls::mint_site_certs();
+        let addr = serve_control(Some(server_tls)).await;
+        let client =
+            ControlClient::new(&format!("http://{addr}"), Duration::from_millis(80)).unwrap();
         assert_eq!(
             client.followthrough(&observation(false)).await,
             Followthrough::System1

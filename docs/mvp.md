@@ -74,7 +74,8 @@ does not listen for inbound management.
 
 A robot client can POST an on-time observation and receive a chunk, POST a
 late observation and receive 204, and treat disconnect as System 1
-(`ActClient::followthrough` / `examples/robot_loop.py`). Two robots in the
+(`ActClient::followthrough` / `ControlClient::followthrough` /
+`examples/robot_loop.py`). Two robots in the
 same window share one batch. A second robot is refused while p99 is over
 budget. Tests prove there is no upstream provider field and no observation
 bodies in metrics or logs.

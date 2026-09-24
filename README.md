@@ -124,10 +124,12 @@ loads; `/readyz` is **503** until it answers. `--max-cameras` (default 8) and
 `--max-jpeg-bytes` (default 512KiB) reject a frame flood with **400**; the
 error body does not echo JPEG bytes.
 
-`examples/robot_loop.py` is the robot-side contract: a 200 applies the chunk
+`examples/robot_loop.py` is the HTTP robot-side contract: a 200 applies the chunk
 if `valid_until` is still in the future; **204, a stale chunk, timeout, or a
 dead link is System 1**. It does not retry another URL.
 `--pull-cable N` switches to a closed port after beat N.
+Rust `ActClient` and `ControlClient` are the same contract on HTTP and gRPC
+`Control`; HTTPS / TLS-Control require site mTLS and never public WebPKI.
 
 Streaming gRPC is `Control` in
 `proto/cerebral/robot_inference/v1/control.proto`. HTTP `POST /v1/act` is the
@@ -140,7 +142,8 @@ windowed fleet batching, p50/p99, p99 admission gate, idle robot eviction, queue
 Unix-socket sidecar, digest-pinned local artifacts, local candidate rollback,
 outbound NodeReport (optional mTLS, fleet mux gauges), streaming gRPC Control, robot loop
 fail-closed to System 1, expired-chunk drop, bounded camera frames,
-supervised local sidecar, site-LAN bind (no 0.0.0.0), optional robot mTLS,
+supervised local sidecar, site-LAN bind (no 0.0.0.0), optional robot mTLS
+(HTTP and gRPC Control clients),
 fail-closed 204 / stream silence, no upstream field.
 
 See [`docs/mvp.md`](docs/mvp.md), [`docs/threat-model.md`](docs/threat-model.md),

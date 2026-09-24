@@ -184,6 +184,48 @@ fn utc_to_timestamp(value: DateTime<Utc>) -> prost_types::Timestamp {
     }
 }
 
+pub(crate) fn observation_to_proto(value: &Observation) -> pb::Observation {
+    pb::Observation {
+        robot_id: value.robot_id.clone(),
+        sequence: value.sequence,
+        captured_at: Some(utc_to_timestamp(value.captured_at)),
+        deadline_at: Some(utc_to_timestamp(value.deadline_at)),
+        cameras: value
+            .cameras
+            .iter()
+            .map(|frame| pb::CameraFrame {
+                camera_id: frame.camera_id.clone(),
+                jpeg: STANDARD
+                    .decode(frame.jpeg_base64.as_bytes())
+                    .unwrap_or_default(),
+                width: frame.width,
+                height: frame.height,
+            })
+            .collect(),
+        proprioception: Some(pb::Proprioception {
+            joint_positions: value.proprioception.joint_positions.clone(),
+            joint_velocities: value.proprioception.joint_velocities.clone(),
+            end_effector_pose: value.proprioception.end_effector_pose.clone(),
+        }),
+    }
+}
+
+pub(crate) fn action_chunk_from_proto(value: pb::ActionChunk) -> Option<ActionChunk> {
+    Some(ActionChunk {
+        robot_id: value.robot_id,
+        in_response_to_sequence: value.in_response_to_sequence,
+        valid_until: timestamp_to_utc(value.valid_until).ok()?,
+        steps: value
+            .steps
+            .into_iter()
+            .map(|step| ActionStep {
+                joint_positions: step.joint_positions,
+                duration_ms: step.duration_ms,
+            })
+            .collect(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::net::SocketAddr;

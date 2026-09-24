@@ -24,7 +24,8 @@ A future control plane is not in the observation or action path.
   dual-homed GPU box cannot expose `/v1/act` on the internet.
 - Optional `--listen-tls-ca`, `--listen-tls-cert`, and `--listen-tls-key`
   require mTLS on `/v1/act` and `Control`. Public WebPKI roots are not
-  trusted. HTTPS `ActClient` without a site CA/cert/key fails closed.
+  trusted. HTTPS `ActClient` and TLS `ControlClient` without a site
+  CA/cert/key fail closed.
 - `--policy http` accepts only loopback HTTP URLs or `unix:///path.sock`
   and disables HTTP proxies on the TCP client, so factory frames cannot be
   steered off-box by `HTTP_PROXY`. Unix sockets keep the same-box sidecar
