@@ -16,7 +16,7 @@ mod tls;
 
 pub use app::App;
 pub use artifact::{artifact_digest, resolve_digest};
-pub use client::{ActClient, ControlClient, Followthrough};
+pub use client::{ActClient, ControlClient, ControlSession, Followthrough};
 pub use config::Config;
 pub use grpc::serve_grpc;
 pub use policy::{HoldPolicy, Policy, hold_chunk, is_late, is_stale};

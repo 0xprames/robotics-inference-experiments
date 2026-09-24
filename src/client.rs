@@ -4,9 +4,11 @@ use std::time::Duration;
 use chrono::Utc;
 use reqwest::StatusCode;
 use tokio_stream::StreamExt;
+use tokio_stream::wrappers::ReceiverStream;
 use tonic::Request;
 use tonic::transport::{Certificate, Channel, ClientTlsConfig, Identity};
 
+use crate::grpc::pb;
 use crate::grpc::pb::robot_inference_client::RobotInferenceClient;
 use crate::grpc::{action_chunk_from_proto, observation_to_proto};
 use crate::policy::is_stale;
@@ -120,6 +122,23 @@ impl ControlClient {
         }
     }
 
+    /// Open a long-lived `Control` stream. Silence is System 1; the stream stays up.
+    pub async fn session(&self) -> Option<ControlSession> {
+        let channel = self.channel().await?;
+        let mut client = RobotInferenceClient::new(channel);
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        let outbound = client
+            .control(Request::new(ReceiverStream::new(rx)))
+            .await
+            .ok()?
+            .into_inner();
+        Some(ControlSession {
+            tx,
+            outbound,
+            timeout: self.timeout,
+        })
+    }
+
     async fn control_once(&self, observation: &Observation) -> Followthrough {
         let channel = match self.channel().await {
             Some(channel) => channel,
@@ -147,6 +166,59 @@ impl ControlClient {
         let channel = self.endpoint.connect().await.ok()?;
         *self.channel.lock().expect("control channel") = Some(channel.clone());
         Some(channel)
+    }
+}
+
+/// Persistent robot-side `Control` stream. One RPC for many beats.
+pub struct ControlSession {
+    tx: tokio::sync::mpsc::Sender<pb::Observation>,
+    outbound: tonic::Streaming<pb::ActionChunk>,
+    timeout: Duration,
+}
+
+impl ControlSession {
+    /// Send one observation on the open stream. Silence, stale, and disconnect are System 1.
+    pub async fn followthrough(&mut self, observation: &Observation) -> Followthrough {
+        if self
+            .tx
+            .send(observation_to_proto(observation))
+            .await
+            .is_err()
+        {
+            return Followthrough::System1;
+        }
+        let wait = wait_budget(self.timeout, observation);
+        let deadline = tokio::time::Instant::now() + wait;
+        loop {
+            match tokio::time::timeout_at(deadline, self.outbound.next()).await {
+                Ok(Some(Ok(message))) => match action_chunk_from_proto(message) {
+                    Some(chunk) if chunk.in_response_to_sequence < observation.sequence => {
+                        continue;
+                    }
+                    Some(chunk) if chunk.in_response_to_sequence != observation.sequence => {
+                        return Followthrough::System1;
+                    }
+                    Some(chunk) if !is_stale(&chunk, Utc::now()) => {
+                        return Followthrough::Chunk(chunk);
+                    }
+                    _ => return Followthrough::System1,
+                },
+                _ => return Followthrough::System1,
+            }
+        }
+    }
+}
+
+fn wait_budget(timeout: Duration, observation: &Observation) -> Duration {
+    match observation
+        .deadline_at
+        .signed_duration_since(Utc::now())
+        .to_std()
+    {
+        Ok(until) if !until.is_zero() => {
+            timeout.min(until.saturating_add(Duration::from_millis(25)))
+        }
+        _ => timeout.min(Duration::from_millis(50)),
     }
 }
 
@@ -179,10 +251,14 @@ mod tests {
     }
 
     fn observation(late: bool) -> Observation {
+        beat(1, late)
+    }
+
+    fn beat(sequence: u64, late: bool) -> Observation {
         let now = Utc::now();
         Observation {
             robot_id: "arm-01".into(),
-            sequence: 1,
+            sequence,
             captured_at: now,
             deadline_at: if late {
                 now - chrono::Duration::seconds(1)
@@ -432,5 +508,29 @@ mod tests {
             client.followthrough(&observation(false)).await,
             Followthrough::System1
         );
+    }
+
+    #[tokio::test]
+    async fn control_session_keeps_the_stream() {
+        let addr = serve_control(None).await;
+        let client =
+            ControlClient::new(&format!("http://{addr}"), Duration::from_millis(200)).unwrap();
+        let mut session = client.session().await.expect("session");
+        match session.followthrough(&beat(1, false)).await {
+            Followthrough::Chunk(chunk) => {
+                assert_eq!(chunk.in_response_to_sequence, 1);
+            }
+            Followthrough::System1 => panic!("expected chunk"),
+        }
+        assert_eq!(
+            session.followthrough(&beat(2, true)).await,
+            Followthrough::System1
+        );
+        match session.followthrough(&beat(3, false)).await {
+            Followthrough::Chunk(chunk) => {
+                assert_eq!(chunk.in_response_to_sequence, 3);
+            }
+            Followthrough::System1 => panic!("stream must survive silence"),
+        }
     }
 }

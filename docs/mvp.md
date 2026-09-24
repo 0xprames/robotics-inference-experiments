@@ -16,6 +16,8 @@ camera frames, joints, or actions.
   A chunk past `valid_until` is not delivered. Oversized camera frames
   are rejected before they enter the batch.
 - Speak a documented protocol (proto + HTTP + gRPC `Control` stream), not chat completions.
+  A robot can keep one `Control` stream open; late beats are silence, not a
+  new RPC.
 - Keep liveness up while the policy is loading; readiness fails closed.
 - Demonstrate cable-pull: missing chunks do not crash the client contract.
 - No configuration field for a hosted vision or policy API. `--policy http`
@@ -77,7 +79,7 @@ does not listen for inbound management.
 
 A robot client can POST an on-time observation and receive a chunk, POST a
 late observation and receive 204, and treat disconnect as System 1
-(`ActClient::followthrough` / `ControlClient::followthrough` /
+(`ActClient::followthrough` / `ControlClient::session` /
 `examples/robot_loop.py`). Two robots in the
 same window share one batch. A second robot is refused while p99 is over
 budget. Tests prove there is no upstream provider field and no observation
