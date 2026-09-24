@@ -23,7 +23,9 @@ camera frames, joints, or actions.
 
 ## Milestone 2: fleet on one GPU
 
-- Time-synced batching across N robots on a controlled LAN.
+- Time-synced batching across N robots on a controlled LAN. The batch
+  window closes at the earliest `deadline_at` so a tight loop is not held
+  open for a robot that can wait.
 - p50 / p99 instrumentation without logging observations.
 - Second robot on the same GPU only after p99 holds.
 - A robot_id that goes silent for `--robot-idle-ms` (default 30 s; 0 never
@@ -37,7 +39,8 @@ camera frames, joints, or actions.
   frames are not plaintext on the cell LAN.
 
 The HTTP node now waits `--batch-window-ms` (default 8 ms) to form a batch,
-coalesces to one observation per robot, and runs `Policy::infer_batch`.
+or until the earliest `deadline_at`, coalesces to one observation per robot,
+and runs `Policy::infer_batch`.
 `GET /metrics` is the p50/p99 surface. Default `--warmup-robots 1` admits the
 first robot immediately; further robots get 503 until chunk p99 is under
 `--admit-p99-ms`. An admitted robot that stops sending observations is

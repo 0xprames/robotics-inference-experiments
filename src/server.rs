@@ -184,6 +184,17 @@ mod tests {
         })
     }
 
+    fn observation_due_in(robot_id: &str, sequence: u64, deadline: ChronoDuration) -> Value {
+        let now = Utc::now();
+        json!({
+            "robot_id": robot_id,
+            "sequence": sequence,
+            "captured_at": now,
+            "deadline_at": now + deadline,
+            "proprioception": { "joint_positions": [0.2] }
+        })
+    }
+
     fn late_observation() -> Value {
         let now = Utc::now();
         json!({
@@ -313,6 +324,51 @@ mod tests {
         assert!(!text.contains("jpeg"));
         assert!(!text.contains("joint_positions"));
         assert!(!text.contains("0.2"));
+    }
+
+    #[tokio::test]
+    async fn tight_deadline_closes_the_batch_window() {
+        let app = router(Config {
+            batch_window: Duration::from_millis(80),
+            warmup_robots: 8,
+            ..test_config()
+        });
+        let first = tokio::spawn({
+            let app = app.clone();
+            async move {
+                post_act_on(
+                    app,
+                    observation_due_in("arm-01", 1, ChronoDuration::milliseconds(8)),
+                )
+                .await
+            }
+        });
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        let (status, _) = post_act_on(app.clone(), on_time_observation("arm-02", 1)).await;
+        assert_eq!(status, StatusCode::OK);
+        let _ = first.await.unwrap();
+
+        let metrics = app
+            .oneshot(
+                Request::builder()
+                    .uri("/metrics")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let text = String::from_utf8(
+            metrics
+                .into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(text.contains("robot_inference_last_batch_size 1"));
+        assert!(!text.contains("robot_inference_last_batch_size 2"));
     }
 
     #[tokio::test]

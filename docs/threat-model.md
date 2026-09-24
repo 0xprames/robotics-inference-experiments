@@ -34,6 +34,8 @@ A future control plane is not in the observation or action path.
   whose `valid_until` has passed is also dropped on the way out; the robot
   client treats that as System 1. A full `--queue-depth` is the same
   fail-closed path (204 / stream silence), not a 503 that invites retry.
+  The fleet batch window itself closes at the earliest deadline so waiting
+  for more robots cannot make the first one late.
 - Camera counts and JPEG sizes are capped (`--max-cameras`, `--max-jpeg-bytes`)
   so one robot cannot blow the fleet batch. Rejected frames are not logged.
 - Missing a deadline is unavailability of System 2, not a retry to a hosted model.
