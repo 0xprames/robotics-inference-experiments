@@ -120,7 +120,7 @@ hashes a local engine/weights file and uses that digest. Optional
 `--policy-candidate-url` is used when that sidecar is ready; otherwise the
 node rolls back to `--policy-url`. Optional `--report-url` (loopback or
 RFC1918) POSTs `NodeReport` lifecycle and fleet-mux gauges only (admitted
-robots, last batch size, p99) — never cameras or joints. HTTPS reports require
+robots, last batch size, p99, admit denials, backpressure, rewinds) — never cameras or joints. HTTPS reports require
 `--report-tls-ca`, `--report-tls-cert`, and `--report-tls-key`; public
 WebPKI roots are disabled.
 
@@ -156,7 +156,7 @@ same observation/chunk contract without a persistent stream.
 Fake: GR00T/π0/TensorRT weights, ROS2, RF schedule. Real: deadline drop,
 windowed fleet batching (deadline-clamped), p50/p99, p99 admission gate, idle robot eviction, monotonic sequence, queue backpressure, loopback HTTP or
 Unix-socket sidecar, digest-pinned local artifacts, local candidate rollback,
-outbound NodeReport (optional mTLS, fleet mux gauges), streaming gRPC Control (persistent session), robot loop
+outbound NodeReport (optional mTLS, fleet mux gauges including admit denials), streaming gRPC Control (persistent session), robot loop
 fail-closed to System 1, expired-chunk drop, bounded camera frames,
 supervised local sidecar, OpenPI-shaped loopback bridge, site-LAN bind (no 0.0.0.0), optional robot mTLS
 (HTTP and gRPC Control clients),

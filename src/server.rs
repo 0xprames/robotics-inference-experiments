@@ -119,6 +119,7 @@ async fn act(State(app): State<App>, body: Bytes) -> impl IntoResponse {
             admitted = app.admission.admitted(),
             "refused robot; p99 over budget"
         );
+        app.metrics.record_admit_denied();
         return json_error(StatusCode::SERVICE_UNAVAILABLE, "p99 over budget");
     }
 
@@ -443,6 +444,29 @@ mod tests {
         let (status, body) = post_act_on(app.clone(), on_time_observation("arm-02", 1)).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
         assert!(String::from_utf8_lossy(&body).contains("p99 over budget"));
+
+        let metrics = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/metrics")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let text = String::from_utf8(
+            metrics
+                .into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(text.contains("robot_inference_admit_denied_total 1"));
+        assert!(!text.contains("arm-"));
 
         let (status, _) = post_act_on(app, on_time_observation("arm-01", 2)).await;
         assert_eq!(status, StatusCode::OK);

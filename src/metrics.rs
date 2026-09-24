@@ -17,6 +17,7 @@ struct Inner {
     late_drops: u64,
     backpressure: u64,
     rewound: u64,
+    admit_denied: u64,
     superseded: u64,
     batches: u64,
     last_batch_size: u64,
@@ -50,6 +51,10 @@ impl Metrics {
         self.inner.lock().expect("metrics lock").rewound += 1;
     }
 
+    pub fn record_admit_denied(&self) {
+        self.inner.lock().expect("metrics lock").admit_denied += 1;
+    }
+
     pub fn record_superseded(&self) {
         self.inner.lock().expect("metrics lock").superseded += 1;
     }
@@ -80,6 +85,7 @@ impl Metrics {
             late_drops: inner.late_drops,
             backpressure: inner.backpressure,
             rewound: inner.rewound,
+            admit_denied: inner.admit_denied,
             superseded: inner.superseded,
             batches: inner.batches,
             last_batch_size: inner.last_batch_size,
@@ -119,6 +125,9 @@ robot_inference_backpressure_total {backpressure}
 # HELP robot_inference_rewound_total Observations dropped because sequence did not increase.
 # TYPE robot_inference_rewound_total counter
 robot_inference_rewound_total {rewound}
+# HELP robot_inference_admit_denied_total New robots refused while chunk p99 is over budget.
+# TYPE robot_inference_admit_denied_total counter
+robot_inference_admit_denied_total {denied}
 # HELP robot_inference_superseded_total Observations replaced by a newer sequence in the same tick.
 # TYPE robot_inference_superseded_total counter
 robot_inference_superseded_total {superseded}
@@ -140,6 +149,7 @@ robot_inference_admitted_robots {admitted}
             drops = snap.late_drops,
             backpressure = snap.backpressure,
             rewound = snap.rewound,
+            denied = snap.admit_denied,
             superseded = snap.superseded,
             batches = snap.batches,
             batch_size = snap.last_batch_size,
@@ -160,6 +170,7 @@ pub struct Snapshot {
     pub late_drops: u64,
     pub backpressure: u64,
     pub rewound: u64,
+    pub admit_denied: u64,
     pub superseded: u64,
     pub batches: u64,
     pub last_batch_size: u64,
@@ -205,6 +216,7 @@ mod tests {
         assert!(text.contains("quantile=\"0.99\""));
         assert!(text.contains("robot_inference_backpressure_total 0"));
         assert!(text.contains("robot_inference_rewound_total 0"));
+        assert!(text.contains("robot_inference_admit_denied_total 0"));
         assert!(!text.contains("jpeg"));
         assert!(!text.contains("joint"));
         assert!(!text.contains("arm-"));

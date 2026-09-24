@@ -25,6 +25,13 @@ pub struct NodeReport {
     /// Zero when there are no chunk samples yet.
     #[serde(default)]
     pub p99_us: u64,
+    /// New robots refused while p99 is over budget.
+    #[serde(default)]
+    pub admit_denied: u64,
+    #[serde(default)]
+    pub backpressure: u64,
+    #[serde(default)]
+    pub rewound: u64,
 }
 
 /// PEM bundle for outbound mTLS. Observations are never part of this path.
@@ -72,6 +79,9 @@ pub fn spawn_reporter(
                 admitted_robots: app.admission.admitted() as u32,
                 last_batch_size: snap.last_batch_size as u32,
                 p99_us: snap.p99_us.unwrap_or(0),
+                admit_denied: snap.admit_denied,
+                backpressure: snap.backpressure,
+                rewound: snap.rewound,
             };
             match client
                 .post(report_url.clone())
@@ -199,10 +209,14 @@ mod tests {
             admitted_robots: 1,
             last_batch_size: 2,
             p99_us: 4000,
+            admit_denied: 0,
+            backpressure: 0,
+            rewound: 0,
         };
         let value = serde_json::to_value(&report).unwrap();
         assert_eq!(value["admitted_robots"], 1);
         assert_eq!(value["p99_us"], 4000);
+        assert_eq!(value["admit_denied"], 0);
         assert!(value.get("cameras").is_none());
         assert!(value.get("joints").is_none());
         assert!(value.get("proprioception").is_none());
@@ -228,6 +242,9 @@ mod tests {
         .unwrap();
         assert_eq!(legacy.admitted_robots, 0);
         assert_eq!(legacy.p99_us, 0);
+        assert_eq!(legacy.admit_denied, 0);
+        assert_eq!(legacy.backpressure, 0);
+        assert_eq!(legacy.rewound, 0);
     }
 
     #[test]
@@ -316,6 +333,9 @@ mod tests {
         assert_eq!(report.state, "ready");
         assert_eq!(report.admitted_robots, 1);
         assert_eq!(report.p99_us, 4_000);
+        assert_eq!(report.admit_denied, 0);
+        assert_eq!(report.backpressure, 0);
+        assert_eq!(report.rewound, 0);
         assert!(body.get("cameras").is_none());
         assert!(body.get("jpeg").is_none());
         assert!(!body.to_string().contains("joint"));

@@ -102,6 +102,7 @@ impl RobotInference for ControlService {
                         admitted = app.admission.admitted(),
                         "refused robot; p99 over budget"
                     );
+                    app.metrics.record_admit_denied();
                     continue;
                 }
                 if !app

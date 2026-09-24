@@ -64,6 +64,9 @@ message NodeReport {
   uint32 last_batch_size = 7;
   // Microseconds. Zero when there are no chunk samples yet.
   uint64 p99_us = 8;
+  uint64 admit_denied = 9;
+  uint64 backpressure = 10;
+  uint64 rewound = 11;
 }
 
 enum RuntimeState {
