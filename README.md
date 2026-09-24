@@ -71,6 +71,17 @@ cargo run --release -- --bind 127.0.0.1:8080 --policy http \
   --policy-cmd "python3 examples/fake_vla.py --bind unix:///tmp/vla.sock"
 ```
 
+`examples/openpi_bridge.py` is the generation adapter: our `/v1/infer` in,
+an OpenPI-shaped `{state, images}` payload out on loopback (`--backend hold`
+or `http://127.0.0.1:...`). InstinctFlash / π0 sit behind that pin; the robot
+still talks `/v1/act`. Non-loopback backends are rejected.
+
+```sh
+cargo run --release -- --bind 127.0.0.1:8080 --policy http \
+  --policy-url unix:///tmp/vla.sock \
+  --policy-cmd "python3 examples/openpi_bridge.py --bind unix:///tmp/vla.sock --backend hold"
+```
+
 ```sh
 python3 examples/fake_vla.py --bind unix:///tmp/vla.sock --artifact /path/to/policy.engine
 cargo run --release -- --bind 127.0.0.1:8080 --policy http \
@@ -145,7 +156,7 @@ windowed fleet batching (deadline-clamped), p50/p99, p99 admission gate, idle ro
 Unix-socket sidecar, digest-pinned local artifacts, local candidate rollback,
 outbound NodeReport (optional mTLS, fleet mux gauges), streaming gRPC Control (persistent session), robot loop
 fail-closed to System 1, expired-chunk drop, bounded camera frames,
-supervised local sidecar, site-LAN bind (no 0.0.0.0), optional robot mTLS
+supervised local sidecar, OpenPI-shaped loopback bridge, site-LAN bind (no 0.0.0.0), optional robot mTLS
 (HTTP and gRPC Control clients),
 fail-closed 204 / stream silence, no upstream field.
 

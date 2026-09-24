@@ -60,8 +60,10 @@ file) must match the sidecar `x-policy-digest` header or the node is not ready
 and drops chunks (onboard System 1). `--policy-candidate-url` is tried first
 when that sidecar is ready and digest-matched; otherwise the node stays on
 `--policy-url`. Candidate and current URLs are loopback HTTP or
-`unix:///path.sock`. `--policy-cmd` may spawn the sidecar; if the child
-dies the node stays fail-closed. There is no cloud failover. `--report-url` dials out with
+`unix:///path.sock`. `--policy-cmd` may spawn the sidecar (`examples/fake_vla.py`
+or `examples/openpi_bridge.py`); if the child dies the node stays fail-closed.
+The OpenPI bridge maps a fleet batch onto a loopback generation payload and
+never takes a cloud URL. There is no cloud failover. `--report-url` dials out with
 `NodeReport` (node id, version, report id, state, consecutive failures,
 admitted robots, last batch size, p99 microseconds) and never cameras, joints,
 or actions. HTTPS `--report-url` requires

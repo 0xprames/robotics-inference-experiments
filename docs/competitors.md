@@ -38,9 +38,10 @@ in our lane even if it says “robot inference.”
 - **Not:** fleet batching, observation deadlines, 204 / System 1, site-LAN
   bind, digest-pinned failover. Observation dict is model-native, not our
   `deadline_at` contract.
-- **Relation:** complementary. `instinctflash serve /path/to/checkpoint` is a
-  candidate `--policy-cmd` sidecar behind the digest pin. Same beachhead as
-  NVIDIA onboard VLA on Thor — the stack we explicitly do not replace.
+- **Relation:** complementary. `examples/openpi_bridge.py` is the
+  digest-pinned `--policy-cmd` adapter; `instinctflash serve` is a loopback
+  backend, not a substitute for the fleet mux. Same beachhead as NVIDIA
+  onboard VLA on Thor — the stack we explicitly do not replace.
 - **Same company:** InstinctWM (world-action runtime), InstinctCompress /
   instinct-pdd (distill). YC “Instinct Edge” is the broader compress-and-fit
   story; InstinctFlash is the robotics serving open source.
@@ -62,8 +63,10 @@ in our lane even if it says “robot inference.”
 
 - **Bucket:** single-policy serve (WebSocket / Python) for π0-class models.
 - **Segment:** researchers and robot teams already on the OpenPI client.
-- **Relation:** InstinctFlash speaks this wire; we do not. A robot talking
-  OpenPI to a sidecar is not our `/v1/act` deadline contract.
+- **Relation:** InstinctFlash speaks OpenPI WebSocket; `examples/openpi_bridge.py`
+  maps our `/v1/infer` batch onto that loopback payload so a π0/InstinctFlash
+  process can be `--policy-cmd`. A robot talking OpenPI directly is still not
+  our `/v1/act` deadline contract.
 
 ### TensorRT / Isaac
 

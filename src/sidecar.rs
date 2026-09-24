@@ -204,6 +204,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn spawned_openpi_bridge_returns_chunks() {
+        let sock = unique_sock();
+        let _ = std::fs::remove_file(&sock);
+        let script = format!("{}/examples/openpi_bridge.py", env!("CARGO_MANIFEST_DIR"));
+        let child = SidecarChild::spawn(&[
+            "python3".into(),
+            script,
+            "--bind".into(),
+            format!("unix://{}", sock.display()),
+            "--backend".into(),
+            "hold".into(),
+        ])
+        .unwrap();
+        let inner = HttpPolicy::new(&format!("unix://{}", sock.display())).unwrap();
+        let policy = SupervisedPolicy::new(inner, child);
+        wait_ready(&policy).await;
+        let chunks = policy
+            .infer_batch(&[observation()], Duration::from_secs(1))
+            .await;
+        assert_eq!(chunks[0].steps[0].joint_positions, vec![0.2]);
+        let _ = std::fs::remove_file(&sock);
+    }
+
+    #[tokio::test]
     async fn killed_sidecar_fails_closed() {
         let sock = unique_sock();
         let _ = std::fs::remove_file(&sock);
