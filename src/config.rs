@@ -5,6 +5,8 @@ use std::time::Duration;
 pub struct Config {
     /// Wait this long after the first observation in a tick to form a batch.
     pub batch_window: Duration,
+    /// Last-mile reserved on every deadline so wait and infer cannot eat the hop. Zero on LAN.
+    pub radio_budget: Duration,
     /// Maximum distinct robots inferred together.
     pub max_batch: usize,
     /// New robots are refused while recent chunk p99 exceeds this.
@@ -15,7 +17,7 @@ pub struct Config {
     pub warmup_robots: usize,
     /// Distinct robots allowed to wait behind an in-flight batch. One observation per robot; a newer sequence replaces the waiting one. Overflow fails closed.
     pub queue_depth: usize,
-    /// Cap on sidecar / policy time for a batch (also clamped to the earliest deadline).
+    /// Cap on sidecar / policy time for a batch (also clamped to the earliest deadline minus radio budget).
     pub policy_timeout: Duration,
     /// Cameras allowed on one observation. Extra frames are rejected.
     pub max_cameras: usize,
@@ -29,6 +31,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             batch_window: Duration::from_millis(8),
+            radio_budget: Duration::ZERO,
             max_batch: 8,
             admit_p99: Duration::from_millis(25),
             min_samples: 16,

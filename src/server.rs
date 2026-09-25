@@ -223,6 +223,7 @@ mod tests {
     fn test_config() -> Config {
         Config {
             batch_window: Duration::from_millis(5),
+            radio_budget: Duration::ZERO,
             max_batch: 8,
             admit_p99: Duration::from_millis(100),
             min_samples: 0,
@@ -390,6 +391,52 @@ mod tests {
                 post_act_on(
                     app,
                     observation_due_in("arm-01", 1, ChronoDuration::milliseconds(8)),
+                )
+                .await
+            }
+        });
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        let (status, _) = post_act_on(app.clone(), on_time_observation("arm-02", 1)).await;
+        assert_eq!(status, StatusCode::OK);
+        let _ = first.await.unwrap();
+
+        let metrics = app
+            .oneshot(
+                Request::builder()
+                    .uri("/metrics")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let text = String::from_utf8(
+            metrics
+                .into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(text.contains("robot_inference_last_batch_size 1"));
+        assert!(!text.contains("robot_inference_last_batch_size 2"));
+    }
+
+    #[tokio::test]
+    async fn radio_budget_closes_the_batch_window() {
+        let app = router(Config {
+            batch_window: Duration::from_millis(80),
+            radio_budget: Duration::from_millis(30),
+            warmup_robots: 8,
+            ..test_config()
+        });
+        let first = tokio::spawn({
+            let app = app.clone();
+            async move {
+                post_act_on(
+                    app,
+                    observation_due_in("arm-01", 1, ChronoDuration::milliseconds(40)),
                 )
                 .await
             }

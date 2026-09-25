@@ -35,6 +35,9 @@ struct Cli {
     /// Milliseconds to wait after the first observation in a tick.
     #[arg(long, default_value_t = 8)]
     batch_window_ms: u64,
+    /// Milliseconds reserved for the last hop (factory RF). Zero on LAN.
+    #[arg(long, default_value_t = 0)]
+    radio_budget_ms: u64,
     /// Maximum robots inferred together.
     #[arg(long, default_value_t = 8)]
     max_batch: usize,
@@ -50,7 +53,7 @@ struct Cli {
     /// Robots allowed before the p99 gate. Default one.
     #[arg(long, default_value_t = 1)]
     warmup_robots: usize,
-    /// Cap on policy time for a batch (also clamped to the earliest deadline).
+    /// Cap on policy time for a batch (also clamped to the earliest deadline minus radio).
     #[arg(long, default_value_t = 40)]
     policy_timeout_ms: u64,
     /// Cameras allowed on one observation.
@@ -131,6 +134,7 @@ async fn main() -> Result<()> {
     }
     let config = Config {
         batch_window: Duration::from_millis(cli.batch_window_ms),
+        radio_budget: Duration::from_millis(cli.radio_budget_ms),
         max_batch: cli.max_batch,
         admit_p99: Duration::from_millis(cli.admit_p99_ms),
         min_samples: cli.min_samples,
@@ -209,6 +213,7 @@ async fn main() -> Result<()> {
         grpc = %grpc_addr,
         mtls = listen_tls.is_some(),
         batch_window_ms = cli.batch_window_ms,
+        radio_budget_ms = cli.radio_budget_ms,
         max_batch = cli.max_batch,
         admit_p99_ms = cli.admit_p99_ms,
         policy = ?cli.policy,

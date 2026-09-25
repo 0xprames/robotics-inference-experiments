@@ -101,7 +101,11 @@ async fn run(shared: Arc<Shared>, config: Config, policy: Arc<dyn Policy>, metri
                 if queue.items.is_empty() {
                     None
                 } else {
-                    Some(window_close(&queue.items, config.batch_window))
+                    Some(window_close(
+                        &queue.items,
+                        config.batch_window,
+                        config.radio_budget,
+                    ))
                 }
             };
             match end {
@@ -109,7 +113,13 @@ async fn run(shared: Arc<Shared>, config: Config, policy: Arc<dyn Policy>, metri
                 None => notified.await,
             }
         };
-        wait_window(&shared, window_end, config.batch_window).await;
+        wait_window(
+            &shared,
+            window_end,
+            config.batch_window,
+            config.radio_budget,
+        )
+        .await;
         let batch = {
             let mut queue = shared.queue.lock().expect("batcher lock");
             take_batch(&mut queue, config.max_batch())
@@ -117,7 +127,14 @@ async fn run(shared: Arc<Shared>, config: Config, policy: Arc<dyn Policy>, metri
         if batch.is_empty() {
             continue;
         }
-        dispatch(batch, &policy, &metrics, config.policy_timeout).await;
+        dispatch(
+            batch,
+            &policy,
+            &metrics,
+            config.policy_timeout,
+            config.radio_budget,
+        )
+        .await;
     }
 }
 
@@ -125,6 +142,7 @@ async fn wait_window(
     shared: &Shared,
     mut window_end: tokio::time::Instant,
     batch_window: std::time::Duration,
+    radio_budget: std::time::Duration,
 ) {
     loop {
         match tokio::time::timeout_at(window_end, shared.notify.notified()).await {
@@ -133,7 +151,7 @@ async fn wait_window(
                 if queue.items.is_empty() {
                     return;
                 }
-                let tighter = window_close(&queue.items, batch_window);
+                let tighter = window_close(&queue.items, batch_window, radio_budget);
                 if tighter < window_end {
                     window_end = tighter;
                 }
@@ -146,12 +164,20 @@ async fn wait_window(
 fn window_close(
     items: &HashMap<String, Pending>,
     batch_window: std::time::Duration,
+    radio_budget: std::time::Duration,
 ) -> tokio::time::Instant {
     let now = tokio::time::Instant::now();
     let utc = Utc::now();
     items
         .values()
-        .map(|pending| now + wait_for_deadline(pending.observation.deadline_at, utc, batch_window))
+        .map(|pending| {
+            now + wait_for_deadline(
+                pending.observation.deadline_at,
+                utc,
+                batch_window,
+                radio_budget,
+            )
+        })
         .min()
         .unwrap_or(now)
 }
@@ -176,6 +202,7 @@ async fn dispatch(
     policy: &Arc<dyn Policy>,
     metrics: &Metrics,
     policy_timeout: std::time::Duration,
+    radio_budget: std::time::Duration,
 ) {
     let coalesced = coalesce(batch, metrics);
     let now = Utc::now();
@@ -196,14 +223,7 @@ async fn dispatch(
 
     let timeout = ready
         .iter()
-        .filter_map(|pending| {
-            pending
-                .observation
-                .deadline_at
-                .signed_duration_since(now)
-                .to_std()
-                .ok()
-        })
+        .map(|pending| remaining_for_gpu(pending.observation.deadline_at, now, radio_budget))
         .min()
         .unwrap_or(std::time::Duration::ZERO)
         .min(policy_timeout);
@@ -262,16 +282,25 @@ fn coalesce(batch: Vec<Pending>, metrics: &Metrics) -> Vec<Pending> {
     by_robot.into_values().collect()
 }
 
+fn remaining_for_gpu(
+    deadline_at: chrono::DateTime<Utc>,
+    now: chrono::DateTime<Utc>,
+    radio_budget: std::time::Duration,
+) -> std::time::Duration {
+    deadline_at
+        .signed_duration_since(now)
+        .to_std()
+        .unwrap_or(std::time::Duration::ZERO)
+        .saturating_sub(radio_budget)
+}
+
 fn wait_for_deadline(
     deadline_at: chrono::DateTime<Utc>,
     now: chrono::DateTime<Utc>,
     batch_window: std::time::Duration,
+    radio_budget: std::time::Duration,
 ) -> std::time::Duration {
-    let until = deadline_at
-        .signed_duration_since(now)
-        .to_std()
-        .unwrap_or(std::time::Duration::ZERO);
-    batch_window.min(until)
+    batch_window.min(remaining_for_gpu(deadline_at, now, radio_budget))
 }
 
 fn reply_late(pending: Pending, metrics: &Metrics) {
@@ -295,7 +324,8 @@ mod tests {
             wait_for_deadline(
                 now + chrono::Duration::milliseconds(5),
                 now,
-                Duration::from_millis(80)
+                Duration::from_millis(80),
+                Duration::ZERO
             ),
             Duration::from_millis(5)
         );
@@ -303,7 +333,8 @@ mod tests {
             wait_for_deadline(
                 now + chrono::Duration::milliseconds(200),
                 now,
-                Duration::from_millis(8)
+                Duration::from_millis(8),
+                Duration::ZERO
             ),
             Duration::from_millis(8)
         );
@@ -311,9 +342,42 @@ mod tests {
             wait_for_deadline(
                 now - chrono::Duration::milliseconds(1),
                 now,
-                Duration::from_millis(80)
+                Duration::from_millis(80),
+                Duration::ZERO
             ),
             Duration::ZERO
+        );
+    }
+
+    #[test]
+    fn window_reserves_the_radio_hop() {
+        let now = Utc::now();
+        assert_eq!(
+            wait_for_deadline(
+                now + chrono::Duration::milliseconds(40),
+                now,
+                Duration::from_millis(80),
+                Duration::from_millis(30)
+            ),
+            Duration::from_millis(10)
+        );
+        assert_eq!(
+            wait_for_deadline(
+                now + chrono::Duration::milliseconds(20),
+                now,
+                Duration::from_millis(80),
+                Duration::from_millis(20)
+            ),
+            Duration::ZERO
+        );
+        assert_eq!(
+            wait_for_deadline(
+                now + chrono::Duration::milliseconds(200),
+                now,
+                Duration::from_millis(8),
+                Duration::from_millis(12)
+            ),
+            Duration::from_millis(8)
         );
     }
 }

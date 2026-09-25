@@ -36,7 +36,9 @@ A future control plane is not in the observation or action path.
   fail-closed path (204 / stream silence), not a 503 that invites retry.
   Waiting slots are per robot, so one arm cannot occupy the whole GPU queue.
   The fleet batch window itself closes at the earliest deadline so waiting
-  for more robots cannot make the first one late. A `sequence` that does
+  for more robots cannot make the first one late. `--radio-budget-ms`
+  (default 0) is subtracted from that deadline so the last hop still has
+  time after infer; the node does not measure the radio. A `sequence` that does
   not increase for an admitted robot is dropped the same way.
 - Camera counts and JPEG sizes are capped (`--max-cameras`, `--max-jpeg-bytes`)
   so one robot cannot blow the fleet batch. Rejected frames are not logged.
@@ -63,7 +65,7 @@ A future control plane is not in the observation or action path.
 
 ## Not yet guaranteed
 
-- RF and wired latency on a moving chassis. Home Wi-Fi is assumed hostile.
+- Measuring live RF RTT on a moving chassis. Home Wi-Fi is assumed hostile.
 - Isolation of a compromised policy process from site cameras.
 - Attestation or TEEs. This is site-local isolation, not confidential computing.
 - Beating vendor onboard VLA on-device (GR00T on Thor and equivalents).

@@ -260,6 +260,7 @@ mod tests {
     fn test_config() -> Config {
         Config {
             batch_window: Duration::from_millis(5),
+            radio_budget: Duration::ZERO,
             max_batch: 8,
             admit_p99: Duration::from_millis(100),
             min_samples: 0,
