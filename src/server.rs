@@ -20,6 +20,7 @@ use crate::config::Config;
 use crate::policy::{HoldPolicy, Policy, is_late};
 use crate::protocol::{FrameError, Observation, check_frames};
 use crate::report::ReportTls;
+use crate::ros2::{Ros2Beat, Ros2Error, chunk_to_joint_trajectory, observation_from_ros2};
 use crate::tls::serve_http_tls;
 
 const MAX_REQUEST_BYTES: usize = 8 * 1024 * 1024;
@@ -38,6 +39,7 @@ pub fn router_from_app(app: App) -> Router {
         .route("/readyz", get(readyz))
         .route("/metrics", get(metrics))
         .route("/v1/act", post(act))
+        .route("/v1/ros2", post(ros2))
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
         .layer(tower_http::trace::TraceLayer::new_for_http())
         .with_state(app)
@@ -89,7 +91,53 @@ async fn act(State(app): State<App>, body: Bytes) -> impl IntoResponse {
         Ok(observation) => observation,
         Err(_) => return json_error(StatusCode::BAD_REQUEST, "invalid observation"),
     };
+    match handle_act(&app, observation).await {
+        ActResult::Chunk(chunk) => (StatusCode::OK, Json(chunk)).into_response(),
+        ActResult::Late { robot_id, sequence } => late_response(&robot_id, sequence),
+        ActResult::Error(status, message) => json_error(status, message),
+    }
+}
 
+async fn ros2(State(app): State<App>, body: Bytes) -> impl IntoResponse {
+    if body.is_empty() {
+        return json_error(StatusCode::BAD_REQUEST, "invalid ros2 beat");
+    }
+    if body.len() > MAX_REQUEST_BYTES {
+        return json_error(StatusCode::PAYLOAD_TOO_LARGE, "invalid body");
+    }
+    let beat: Ros2Beat = match serde_json::from_slice(&body) {
+        Ok(beat) => beat,
+        Err(_) => return json_error(StatusCode::BAD_REQUEST, "invalid ros2 beat"),
+    };
+    let names = beat.joint_state.name.clone();
+    let observation = match observation_from_ros2(&beat, Utc::now()) {
+        Ok(observation) => observation,
+        Err(Ros2Error::ImageUrl) => {
+            return json_error(StatusCode::BAD_REQUEST, "image url not allowed");
+        }
+        Err(Ros2Error::ImageFormat) => return json_error(StatusCode::BAD_REQUEST, "jpeg only"),
+        Err(Ros2Error::InvalidBeat) => {
+            return json_error(StatusCode::BAD_REQUEST, "invalid ros2 beat");
+        }
+    };
+    match handle_act(&app, observation).await {
+        ActResult::Chunk(chunk) => (
+            StatusCode::OK,
+            Json(chunk_to_joint_trajectory(&chunk, &names)),
+        )
+            .into_response(),
+        ActResult::Late { robot_id, sequence } => late_response(&robot_id, sequence),
+        ActResult::Error(status, message) => json_error(status, message),
+    }
+}
+
+enum ActResult {
+    Chunk(crate::protocol::ActionChunk),
+    Late { robot_id: String, sequence: u64 },
+    Error(StatusCode, &'static str),
+}
+
+async fn handle_act(app: &App, observation: Observation) -> ActResult {
     if is_late(&observation, Utc::now()) {
         info!(
             robot_id = %observation.robot_id,
@@ -97,7 +145,10 @@ async fn act(State(app): State<App>, body: Bytes) -> impl IntoResponse {
             "dropped late chunk"
         );
         app.metrics.record_drop();
-        return late_response(&observation.robot_id, observation.sequence);
+        return ActResult::Late {
+            robot_id: observation.robot_id,
+            sequence: observation.sequence,
+        };
     }
 
     if let Err(error) = check_frames(
@@ -110,7 +161,7 @@ async fn act(State(app): State<App>, body: Bytes) -> impl IntoResponse {
             FrameError::JpegTooLarge => "jpeg too large",
             FrameError::JpegInvalid => "invalid jpeg",
         };
-        return json_error(StatusCode::BAD_REQUEST, message);
+        return ActResult::Error(StatusCode::BAD_REQUEST, message);
     }
 
     if app.admission.check(&observation.robot_id) == Decision::Deny {
@@ -120,7 +171,7 @@ async fn act(State(app): State<App>, body: Bytes) -> impl IntoResponse {
             "refused robot; p99 over budget"
         );
         app.metrics.record_admit_denied();
-        return json_error(StatusCode::SERVICE_UNAVAILABLE, "p99 over budget");
+        return ActResult::Error(StatusCode::SERVICE_UNAVAILABLE, "p99 over budget");
     }
 
     if !app
@@ -133,17 +184,20 @@ async fn act(State(app): State<App>, body: Bytes) -> impl IntoResponse {
             "dropped rewound sequence"
         );
         app.metrics.record_rewind();
-        return late_response(&observation.robot_id, observation.sequence);
+        return ActResult::Late {
+            robot_id: observation.robot_id,
+            sequence: observation.sequence,
+        };
     }
 
     let robot_id = observation.robot_id.clone();
     let sequence = observation.sequence;
     match app.batcher.submit(observation).await {
-        Ok(ActOutcome::Chunk(chunk)) => (StatusCode::OK, Json(chunk)).into_response(),
-        Ok(ActOutcome::Late { robot_id, sequence }) => late_response(&robot_id, sequence),
+        Ok(ActOutcome::Chunk(chunk)) => ActResult::Chunk(chunk),
+        Ok(ActOutcome::Late { robot_id, sequence }) => ActResult::Late { robot_id, sequence },
         Err(SubmitError::Backpressure) | Err(SubmitError::Canceled) => {
             app.metrics.record_backpressure();
-            late_response(&robot_id, sequence)
+            ActResult::Late { robot_id, sequence }
         }
     }
 }
@@ -257,6 +311,35 @@ mod tests {
         post_act_on(router(test_config()), payload).await
     }
 
+    fn ros2_beat(robot_id: &str, sequence: u64, deadline_ms: u64) -> Value {
+        json!({
+            "robot_id": robot_id,
+            "sequence": sequence,
+            "deadline_ms": deadline_ms,
+            "joint_state": {
+                "name": ["j0"],
+                "position": [0.2]
+            }
+        })
+    }
+
+    async fn post_ros2(payload: Value) -> (StatusCode, Vec<u8>) {
+        let response = router(test_config())
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/ros2")
+                    .header("content-type", "application/json")
+                    .body(Body::from(payload.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        (status, body.to_vec())
+    }
+
     #[tokio::test]
     async fn on_time_returns_chunk() {
         let (status, body) = post_act(on_time_observation("arm-01", 3)).await;
@@ -273,6 +356,52 @@ mod tests {
         let (status, body) = post_act(late_observation()).await;
         assert_eq!(status, StatusCode::NO_CONTENT);
         assert!(body.is_empty());
+    }
+
+    #[tokio::test]
+    async fn ros2_beat_returns_a_trajectory() {
+        let (status, body) = post_ros2(ros2_beat("arm-01", 3, 80)).await;
+        assert_eq!(status, StatusCode::OK);
+        let trajectory: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(trajectory["joint_names"][0], "j0");
+        assert_eq!(trajectory["points"][0]["positions"][0], 0.2);
+        assert!(trajectory.get("robot_id").is_none());
+        assert!(trajectory.get("steps").is_none());
+        assert!(!String::from_utf8_lossy(&body).contains("arm-01"));
+        assert!(!String::from_utf8_lossy(&body).contains("jpeg"));
+    }
+
+    #[tokio::test]
+    async fn late_ros2_beat_is_system1() {
+        let (status, body) = post_ros2(json!({
+            "robot_id": "arm-01",
+            "sequence": 1,
+            "deadline_ms": 1,
+            "joint_state": {
+                "header": { "stamp": { "sec": 1, "nanosec": 0 } },
+                "position": [0.2]
+            }
+        }))
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert!(body.is_empty());
+    }
+
+    #[tokio::test]
+    async fn ros2_image_url_is_rejected() {
+        let (status, body) = post_ros2(json!({
+            "robot_id": "arm-01",
+            "sequence": 1,
+            "deadline_ms": 80,
+            "joint_state": { "position": [0.2] },
+            "images": [{
+                "format": "jpeg",
+                "data": "https://cdn.example/cam.jpg"
+            }]
+        }))
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(!String::from_utf8_lossy(&body).contains("cdn.example"));
     }
 
     #[tokio::test]

@@ -145,6 +145,9 @@ error body does not echo JPEG bytes.
 if `valid_until` is still in the future; **204, a stale chunk, timeout, or a
 dead link is System 1**. It does not retry another URL.
 `--pull-cable N` switches to a closed port after beat N.
+`examples/ros2_loop.py` is the same fail-closed loop with a ROS2 JointState in
+and a JointTrajectory out (`POST /v1/ros2`); camera `data` must be JPEG bytes,
+not a URL.
 Rust `ActClient` and `ControlClient` are the same contract on HTTP and gRPC
 `Control`; HTTPS / TLS-Control require site mTLS and never public WebPKI.
 `ControlClient::session` keeps the bidi stream open across beats: silence is
@@ -152,16 +155,17 @@ System 1 and does not tear the RPC down.
 
 Streaming gRPC is `Control` in
 `proto/cerebral/robot_inference/v1/control.proto`. HTTP `POST /v1/act` is the
-same observation/chunk contract without a persistent stream.
+same observation/chunk contract without a persistent stream. `POST /v1/ros2`
+is the ROS2-shaped adapter onto that path, not a second GPU API.
 
 ## Status
 
-Fake: GR00T/π0/TensorRT weights, ROS2. Real: deadline drop,
+Fake: GR00T/π0/TensorRT weights. Real: deadline drop,
 windowed fleet batching (deadline-clamped, radio-budgeted, earliest-deadline-first), p50/p99, p99 admission gate, idle robot eviction, monotonic sequence, per-robot queue, queue backpressure, loopback HTTP or
 Unix-socket sidecar, digest-pinned local artifacts, local candidate rollback,
 outbound NodeReport (optional mTLS, fleet mux gauges including admit denials), streaming gRPC Control (persistent session), robot loop
 fail-closed to System 1, expired-chunk drop, bounded camera frames,
-supervised local sidecar, OpenPI-shaped loopback bridge, site-LAN bind (no 0.0.0.0), optional robot mTLS
+supervised local sidecar, OpenPI-shaped loopback bridge, ROS2-shaped /v1/ros2 adapter, site-LAN bind (no 0.0.0.0), optional robot mTLS
 (HTTP and gRPC Control clients),
 fail-closed 204 / stream silence, no upstream field.
 

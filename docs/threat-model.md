@@ -44,6 +44,8 @@ A future control plane is not in the observation or action path.
   not increase for an admitted robot is dropped the same way.
 - Camera counts and JPEG sizes are capped (`--max-cameras`, `--max-jpeg-bytes`)
   so one robot cannot blow the fleet batch. Rejected frames are not logged.
+  `POST /v1/ros2` maps ROS2 JointState / CompressedImage onto the same path
+  and rejects an image URL; it is not a fetch from a hosted camera.
 - Missing a deadline is unavailability of System 2, not a retry to a hosted model.
 - Control-plane messages, if enabled, carry node identity, lifecycle state,
   and fleet-mux gauges (admitted robot count, last batch size, p99

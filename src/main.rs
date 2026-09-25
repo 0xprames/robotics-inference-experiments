@@ -98,7 +98,7 @@ struct Cli {
     report_tls_cert: Option<std::path::PathBuf>,
     #[arg(long)]
     report_tls_key: Option<std::path::PathBuf>,
-    /// Site CA that robot clients must present (mTLS on /v1/act and Control).
+    /// Site CA that robot clients must present (mTLS on /v1/act, /v1/ros2, and Control).
     #[arg(long)]
     listen_tls_ca: Option<std::path::PathBuf>,
     #[arg(long)]

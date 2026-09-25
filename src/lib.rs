@@ -10,6 +10,7 @@ mod openpi;
 mod policy;
 mod protocol;
 mod report;
+mod ros2;
 mod runtime;
 mod server;
 mod sidecar;
@@ -24,6 +25,7 @@ pub use openpi::{OpenPiBackend, chunk_from_openpi, observation_to_openpi, parse_
 pub use policy::{HoldPolicy, Policy, hold_chunk, is_late, is_stale};
 pub use protocol::{ActionChunk, Observation, check_frames};
 pub use report::{NodeReport, ReportTls, parse_site_bind, parse_site_http_url, spawn_reporter};
+pub use ros2::{JointTrajectory, Ros2Beat, chunk_to_joint_trajectory, observation_from_ros2};
 pub use runtime::{HttpPolicy, parse_loopback_http_url, parse_sidecar_target};
 pub use server::{router, router_from_app, router_with_policy, serve_http};
 pub use sidecar::{SidecarChild, SupervisedPolicy, parse_policy_cmd};
