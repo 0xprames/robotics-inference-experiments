@@ -5,7 +5,7 @@ use std::time::Duration;
 pub struct Config {
     /// Wait this long after the first observation in a tick to form a batch.
     pub batch_window: Duration,
-    /// Last-mile reserved on every deadline so wait and infer cannot eat the hop. Zero on LAN.
+    /// Last-mile reserved on every deadline so wait, infer, and delivery cannot eat the hop. Zero on LAN.
     pub radio_budget: Duration,
     /// Maximum distinct robots inferred together. Extra waiters stay queued, earliest deadline first.
     pub max_batch: usize,

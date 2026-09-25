@@ -30,7 +30,7 @@ camera frames, joints, or actions.
 - Time-synced batching across N robots on a controlled LAN. The batch
   window closes at the earliest `deadline_at` so a tight loop is not held
   open for a robot that can wait. `--radio-budget-ms` (default 0 on LAN)
-  is reserved on that deadline so wait and infer cannot spend the last hop.
+  is reserved on that deadline so wait, infer, and delivery cannot spend the last hop.
   When more robots wait than `--max-batch`, the tightest deadline is inferred
   first.
 - p50 / p99 instrumentation without logging observations.

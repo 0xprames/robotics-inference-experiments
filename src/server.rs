@@ -599,6 +599,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn radio_budget_drops_a_chunk_that_cannot_make_the_hop() {
+        let (status, body) = post_act_on(
+            router(Config {
+                batch_window: Duration::from_millis(1),
+                radio_budget: Duration::from_millis(30),
+                warmup_robots: 8,
+                ..test_config()
+            }),
+            observation_due_in("arm-01", 1, ChronoDuration::milliseconds(20)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert!(body.is_empty());
+    }
+
+    #[tokio::test]
     async fn tight_deadline_is_inferred_before_a_slack_waiter() {
         let entered = Arc::new(tokio::sync::Notify::new());
         let hold = Arc::new(tokio::sync::Mutex::new(()));

@@ -10,7 +10,15 @@ pub fn is_late(observation: &Observation, now: DateTime<Utc>) -> bool {
 }
 
 pub fn is_stale(chunk: &ActionChunk, now: DateTime<Utc>) -> bool {
-    now >= chunk.valid_until
+    is_stale_after_hop(chunk, now, Duration::ZERO)
+}
+
+/// Drop a chunk that would expire on the hop. `radio` of zero is `is_stale`.
+pub fn is_stale_after_hop(chunk: &ActionChunk, now: DateTime<Utc>, radio: Duration) -> bool {
+    match chrono::Duration::from_std(radio) {
+        Ok(hop) => now + hop >= chunk.valid_until,
+        Err(_) => true,
+    }
 }
 
 pub fn hold_chunk(observation: &Observation) -> ActionChunk {
@@ -165,6 +173,29 @@ mod tests {
         let mut chunk = hold_chunk(&observation(false));
         chunk.valid_until = Utc::now() - Duration::seconds(1);
         assert!(is_stale(&chunk, Utc::now()));
+    }
+
+    #[test]
+    fn hop_budget_makes_a_tight_chunk_stale() {
+        let mut chunk = hold_chunk(&observation(false));
+        let now = Utc::now();
+        chunk.valid_until = now + Duration::milliseconds(20);
+        assert!(!is_stale(&chunk, now));
+        assert!(super::is_stale_after_hop(
+            &chunk,
+            now,
+            std::time::Duration::from_millis(30)
+        ));
+        assert!(!super::is_stale_after_hop(
+            &chunk,
+            now,
+            std::time::Duration::from_millis(10)
+        ));
+        assert!(!super::is_stale_after_hop(
+            &chunk,
+            now,
+            std::time::Duration::ZERO
+        ));
     }
 
     #[test]

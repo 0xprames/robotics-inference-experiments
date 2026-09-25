@@ -35,7 +35,7 @@ struct Cli {
     /// Milliseconds to wait after the first observation in a tick.
     #[arg(long, default_value_t = 8)]
     batch_window_ms: u64,
-    /// Milliseconds reserved for the last hop (factory RF). Zero on LAN.
+    /// Milliseconds reserved for the last hop (factory RF). Wait, infer, and delivery cannot spend it. Zero on LAN.
     #[arg(long, default_value_t = 0)]
     radio_budget_ms: u64,
     /// Maximum robots inferred together. Extra waiters are served earliest deadline first.

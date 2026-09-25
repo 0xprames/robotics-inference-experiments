@@ -147,7 +147,7 @@ WebPKI roots are disabled.
 Observations that arrive in the same `--batch-window-ms` are inferred as one
 batch (one slot per robot), unless an earlier `deadline_at` minus
 `--radio-budget-ms` (default 0 on LAN; factory RF last hop) closes the window
-first. `--queue-depth` (default 256) is distinct robots waiting behind an
+first. A chunk that would expire on that hop is **204** / silence. `--queue-depth` (default 256) is distinct robots waiting behind an
 in-flight batch — one observation per robot; a newer sequence replaces the
 waiting one. Overflow is **204** / stream silence so the robot stays on
 System 1 instead of retrying into a full GPU. When more robots wait than
@@ -181,7 +181,7 @@ is the ROS2-shaped adapter onto that path, not a second GPU API.
 ## Status
 
 Fake: vendor checkpoints. Real: deadline drop,
-windowed fleet batching (deadline-clamped, radio-budgeted, earliest-deadline-first), p50/p99, p99 admission gate, idle robot eviction, monotonic sequence, per-robot queue, queue backpressure, loopback HTTP or
+windowed fleet batching (deadline-clamped, radio-budgeted inbound and outbound, earliest-deadline-first), p50/p99, p99 admission gate, idle robot eviction, monotonic sequence, per-robot queue, queue backpressure, loopback HTTP or
 Unix-socket sidecar, digest-pinned local artifacts, local candidate rollback,
 outbound NodeReport (optional mTLS, fleet mux gauges including admit denials), streaming gRPC Control (persistent session), robot loop
 fail-closed to System 1, expired-chunk drop, bounded camera frames,
