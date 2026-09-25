@@ -15,6 +15,7 @@ mod ros2;
 mod runtime;
 mod server;
 mod sidecar;
+mod tensorrt;
 mod tls;
 
 pub use app::App;
@@ -31,3 +32,6 @@ pub use ros2::{JointTrajectory, Ros2Beat, chunk_to_joint_trajectory, observation
 pub use runtime::{HttpPolicy, parse_loopback_http_url, parse_sidecar_target};
 pub use server::{router, router_from_app, router_with_policy, serve_http};
 pub use sidecar::{SidecarChild, SupervisedPolicy, parse_policy_cmd};
+pub use tensorrt::{
+    TensorRtBackend, chunk_from_tensorrt, observation_to_tensorrt, parse_tensorrt_backend,
+};

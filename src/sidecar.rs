@@ -193,6 +193,27 @@ mod tests {
         SupervisedPolicy::new(inner, child)
     }
 
+    fn tensorrt_script() -> String {
+        format!("{}/examples/tensorrt_bridge.py", env!("CARGO_MANIFEST_DIR"))
+    }
+
+    fn spawn_tensorrt_bridge(
+        sock: &std::path::Path,
+        backend: &str,
+    ) -> SupervisedPolicy<HttpPolicy> {
+        let child = SidecarChild::spawn(&[
+            "python3".into(),
+            tensorrt_script(),
+            "--bind".into(),
+            format!("unix://{}", sock.display()),
+            "--backend".into(),
+            backend.into(),
+        ])
+        .unwrap();
+        let inner = HttpPolicy::new(&format!("unix://{}", sock.display())).unwrap();
+        SupervisedPolicy::new(inner, child)
+    }
+
     #[test]
     fn parse_rejects_empty() {
         assert!(parse_policy_cmd("").is_err());
@@ -394,6 +415,82 @@ mod tests {
         let sock = unique_sock();
         let _ = std::fs::remove_file(&sock);
         let policy = spawn_groot_bridge(&sock, "http://8.8.8.8:80/predict");
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(!policy.ready().await);
+        let chunks = policy
+            .infer_batch(&[observation()], Duration::from_millis(50))
+            .await;
+        assert!(chunks.is_empty());
+        let _ = std::fs::remove_file(&sock);
+        assert!(!std::path::Path::new(&sock).exists());
+    }
+
+    #[tokio::test]
+    async fn spawned_tensorrt_bridge_returns_chunks() {
+        let sock = unique_sock();
+        let _ = std::fs::remove_file(&sock);
+        let policy = spawn_tensorrt_bridge(&sock, "hold");
+        wait_ready(&policy).await;
+        let chunks = policy
+            .infer_batch(&[observation()], Duration::from_secs(1))
+            .await;
+        assert_eq!(chunks[0].steps[0].joint_positions, vec![0.2]);
+        let _ = std::fs::remove_file(&sock);
+    }
+
+    #[tokio::test]
+    async fn tensorrt_http_backend_feeds_chunks() {
+        let seen = Arc::new(Mutex::new(None::<Value>));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let inbox = Arc::clone(&seen);
+        tokio::spawn(async move {
+            axum::serve(
+                listener,
+                Router::new()
+                    .route("/v2/models/vla/infer", post(tensorrt_infer))
+                    .with_state(inbox),
+            )
+            .await
+            .unwrap();
+        });
+        let sock = unique_sock();
+        let _ = std::fs::remove_file(&sock);
+        let policy = spawn_tensorrt_bridge(&sock, &format!("http://{addr}/v2/models/vla/infer"));
+        wait_ready(&policy).await;
+        let chunks = policy
+            .infer_batch(&[observation()], Duration::from_secs(1))
+            .await;
+        assert_eq!(chunks[0].steps[0].joint_positions, vec![9.0, 8.0]);
+        let payload = seen.lock().expect("inbox").clone().expect("payload");
+        assert!(payload.get("id").is_none());
+        assert!(payload.get("robot_id").is_none());
+        assert!(payload.get("deadline_at").is_none());
+        assert_eq!(payload["inputs"][0]["name"], json!("state"));
+        assert!(!payload.to_string().contains("arm-01"));
+        let _ = std::fs::remove_file(&sock);
+    }
+
+    async fn tensorrt_infer(
+        State(seen): State<Arc<Mutex<Option<Value>>>>,
+        Json(body): Json<Value>,
+    ) -> Json<Value> {
+        *seen.lock().expect("inbox") = Some(body);
+        Json(json!({
+            "outputs": [{
+                "name": "actions",
+                "shape": [1, 2],
+                "datatype": "FP32",
+                "data": [9.0, 8.0]
+            }]
+        }))
+    }
+
+    #[tokio::test]
+    async fn tensorrt_cloud_backend_fails_closed() {
+        let sock = unique_sock();
+        let _ = std::fs::remove_file(&sock);
+        let policy = spawn_tensorrt_bridge(&sock, "http://8.8.8.8:8000/v2/models/vla/infer");
         tokio::time::sleep(Duration::from_millis(150)).await;
         assert!(!policy.ready().await);
         let chunks = policy

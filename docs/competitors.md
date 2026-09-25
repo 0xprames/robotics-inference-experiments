@@ -76,6 +76,9 @@ in our lane even if it says “robot inference.”
 - **Bucket:** edge compiler (generic, then robotics-flavored).
 - **Segment:** anyone compiling a net onto NVIDIA silicon.
 - **Relation:** another possible sidecar engine, not a fleet mux.
+  `examples/tensorrt_bridge.py` maps our `/v1/infer` batch onto a loopback
+  Triton `{inputs, outputs}` payload so a site engine can be `--policy-cmd`.
+  That is the adapter, not an engine file.
 
 ### Dreamscale — Dropbear
 

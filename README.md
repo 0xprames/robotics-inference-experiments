@@ -81,6 +81,16 @@ loopback generator is not-ready and returns no chunks (onboard System 1).
 process: `{state, video}` out, `action` / `action_pred` in. It is not NVIDIA
 weights. Non-loopback backends are rejected at startup.
 
+`examples/tensorrt_bridge.py` is the Triton-shaped adapter for a site engine:
+`{inputs: state, video}` out, `outputs.actions` in. It is not a TensorRT
+engine. Non-loopback backends are rejected at startup.
+
+```sh
+cargo run --release -- --bind 127.0.0.1:8080 --policy http \
+  --policy-url unix:///tmp/vla.sock \
+  --policy-cmd "python3 examples/tensorrt_bridge.py --bind unix:///tmp/vla.sock --backend hold"
+```
+
 ```sh
 cargo run --release -- --bind 127.0.0.1:8080 --policy http \
   --policy-url unix:///tmp/vla.sock \
@@ -170,12 +180,12 @@ is the ROS2-shaped adapter onto that path, not a second GPU API.
 
 ## Status
 
-Fake: TensorRT engines and vendor checkpoints. Real: deadline drop,
+Fake: vendor checkpoints. Real: deadline drop,
 windowed fleet batching (deadline-clamped, radio-budgeted, earliest-deadline-first), p50/p99, p99 admission gate, idle robot eviction, monotonic sequence, per-robot queue, queue backpressure, loopback HTTP or
 Unix-socket sidecar, digest-pinned local artifacts, local candidate rollback,
 outbound NodeReport (optional mTLS, fleet mux gauges including admit denials), streaming gRPC Control (persistent session), robot loop
 fail-closed to System 1, expired-chunk drop, bounded camera frames,
-supervised local sidecar, OpenPI-shaped loopback bridge, GR00T-shaped loopback bridge, ROS2-shaped /v1/ros2 adapter, site-LAN bind (no 0.0.0.0), optional robot mTLS
+supervised local sidecar, OpenPI-shaped loopback bridge, GR00T-shaped loopback bridge, TensorRT/Triton-shaped loopback bridge, ROS2-shaped /v1/ros2 adapter, site-LAN bind (no 0.0.0.0), optional robot mTLS
 (HTTP and gRPC Control clients),
 fail-closed 204 / stream silence, no upstream field.
 
