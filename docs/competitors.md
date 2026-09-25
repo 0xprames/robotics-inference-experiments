@@ -58,6 +58,9 @@ in our lane even if it says “robot inference.”
   sells that; we do not try to beat it on-device.
 - **Relation:** onboard fallback we fail closed to. A site GR00T process can
   still sit behind `--policy http` as System 2 generation.
+  `examples/groot_bridge.py` maps our `/v1/infer` batch onto a loopback
+  `{state, video}` payload so a site GR00T process can be `--policy-cmd`.
+  That is the adapter, not NVIDIA weights.
 
 ### OpenPI / LeRobot serve
 

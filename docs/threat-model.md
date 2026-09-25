@@ -62,7 +62,7 @@ A future control plane is not in the observation or action path.
 - `--policy-cmd` spawns the on-box VLA as a child with HTTP(S) proxy
   variables removed. If that process exits, System 2 is unavailable.
   The child is killed when the node exits. There is no restart into a
-  hosted model. An OpenPI / InstinctFlash backend, if used, must be
+  hosted model. An OpenPI / InstinctFlash / GR00T backend, if used, must be
   `hold` or loopback HTTP/WS — never a public host.
 - Logs include robot id, sequence, deadline outcome, and latency —
   never image bytes or joint trajectories.
