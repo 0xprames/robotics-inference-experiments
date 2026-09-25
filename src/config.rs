@@ -7,7 +7,7 @@ pub struct Config {
     pub batch_window: Duration,
     /// Last-mile reserved on every deadline so wait and infer cannot eat the hop. Zero on LAN.
     pub radio_budget: Duration,
-    /// Maximum distinct robots inferred together.
+    /// Maximum distinct robots inferred together. Extra waiters stay queued, earliest deadline first.
     pub max_batch: usize,
     /// New robots are refused while recent chunk p99 exceeds this.
     pub admit_p99: Duration,

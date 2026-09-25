@@ -38,7 +38,7 @@ struct Cli {
     /// Milliseconds reserved for the last hop (factory RF). Zero on LAN.
     #[arg(long, default_value_t = 0)]
     radio_budget_ms: u64,
-    /// Maximum robots inferred together.
+    /// Maximum robots inferred together. Extra waiters are served earliest deadline first.
     #[arg(long, default_value_t = 8)]
     max_batch: usize,
     /// Distinct robots that may wait behind an in-flight batch. Overflow is 204 / silence.

@@ -184,7 +184,12 @@ fn window_close(
 
 fn take_batch(queue: &mut Queue, max_batch: usize) -> Vec<Pending> {
     let mut all: Vec<Pending> = queue.items.drain().map(|(_, pending)| pending).collect();
-    all.sort_by_key(|pending| pending.received_at);
+    all.sort_by(|a, b| {
+        a.observation
+            .deadline_at
+            .cmp(&b.observation.deadline_at)
+            .then_with(|| a.received_at.cmp(&b.received_at))
+    });
     if all.len() <= max_batch {
         return all;
     }
@@ -313,9 +318,33 @@ fn reply_late(pending: Pending, metrics: &Metrics) {
 
 #[cfg(test)]
 mod tests {
-    use super::wait_for_deadline;
+    use super::{Pending, Queue, take_batch, wait_for_deadline};
     use chrono::Utc;
-    use std::time::Duration;
+    use std::collections::HashMap;
+    use std::time::{Duration, Instant};
+    use tokio::sync::oneshot;
+
+    use crate::protocol::{Observation, Proprioception};
+
+    fn pending(
+        robot_id: &str,
+        deadline_at: chrono::DateTime<Utc>,
+        received_at: Instant,
+    ) -> Pending {
+        let (respond, _) = oneshot::channel();
+        Pending {
+            observation: Observation {
+                robot_id: robot_id.into(),
+                sequence: 1,
+                captured_at: deadline_at,
+                deadline_at,
+                cameras: Vec::new(),
+                proprioception: Proprioception::default(),
+            },
+            received_at,
+            respond,
+        }
+    }
 
     #[test]
     fn window_does_not_outlive_the_deadline() {
@@ -379,5 +408,42 @@ mod tests {
             ),
             Duration::from_millis(8)
         );
+    }
+
+    #[test]
+    fn take_batch_picks_the_tightest_deadline() {
+        let t0 = Instant::now();
+        let now = Utc::now();
+        let mut queue = Queue {
+            items: HashMap::new(),
+        };
+        queue.items.insert(
+            "slack".into(),
+            pending("slack", now + chrono::Duration::milliseconds(200), t0),
+        );
+        queue.items.insert(
+            "later".into(),
+            pending(
+                "later",
+                now + chrono::Duration::milliseconds(80),
+                t0 + Duration::from_millis(5),
+            ),
+        );
+        queue.items.insert(
+            "tight".into(),
+            pending(
+                "tight",
+                now + chrono::Duration::milliseconds(20),
+                t0 + Duration::from_millis(10),
+            ),
+        );
+        let batch = take_batch(&mut queue, 2);
+        let ids: Vec<&str> = batch
+            .iter()
+            .map(|pending| pending.observation.robot_id.as_str())
+            .collect();
+        assert_eq!(ids, ["tight", "later"]);
+        assert_eq!(queue.items.len(), 1);
+        assert!(queue.items.contains_key("slack"));
     }
 }

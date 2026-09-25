@@ -130,7 +130,8 @@ batch (one slot per robot), unless an earlier `deadline_at` minus
 first. `--queue-depth` (default 256) is distinct robots waiting behind an
 in-flight batch — one observation per robot; a newer sequence replaces the
 waiting one. Overflow is **204** / stream silence so the robot stays on
-System 1 instead of retrying into a full GPU. `/metrics` exposes p50/p99 of chunk latency with no
+System 1 instead of retrying into a full GPU. When more robots wait than
+`--max-batch`, the tightest `deadline_at` is inferred first. `/metrics` exposes p50/p99 of chunk latency with no
 observation bodies. A new `robot_id` past `--warmup-robots` is **503** until
 that p99 is at or under `--admit-p99-ms`. A silent `robot_id` is forgotten
 after `--robot-idle-ms` (default 30 s; 0 never forgets) so a departed arm
@@ -156,7 +157,7 @@ same observation/chunk contract without a persistent stream.
 ## Status
 
 Fake: GR00T/π0/TensorRT weights, ROS2. Real: deadline drop,
-windowed fleet batching (deadline-clamped, radio-budgeted), p50/p99, p99 admission gate, idle robot eviction, monotonic sequence, per-robot queue, queue backpressure, loopback HTTP or
+windowed fleet batching (deadline-clamped, radio-budgeted, earliest-deadline-first), p50/p99, p99 admission gate, idle robot eviction, monotonic sequence, per-robot queue, queue backpressure, loopback HTTP or
 Unix-socket sidecar, digest-pinned local artifacts, local candidate rollback,
 outbound NodeReport (optional mTLS, fleet mux gauges including admit denials), streaming gRPC Control (persistent session), robot loop
 fail-closed to System 1, expired-chunk drop, bounded camera frames,

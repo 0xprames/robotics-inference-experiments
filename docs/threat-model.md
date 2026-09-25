@@ -38,7 +38,9 @@ A future control plane is not in the observation or action path.
   The fleet batch window itself closes at the earliest deadline so waiting
   for more robots cannot make the first one late. `--radio-budget-ms`
   (default 0) is subtracted from that deadline so the last hop still has
-  time after infer; the node does not measure the radio. A `sequence` that does
+  time after infer; the node does not measure the radio. When more robots
+  wait than `--max-batch`, the tightest deadline is inferred first so a slack
+  arm cannot delay a tight loop. A `sequence` that does
   not increase for an admitted robot is dropped the same way.
 - Camera counts and JPEG sizes are capped (`--max-cameras`, `--max-jpeg-bytes`)
   so one robot cannot blow the fleet batch. Rejected frames are not logged.

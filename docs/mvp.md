@@ -29,6 +29,8 @@ camera frames, joints, or actions.
   window closes at the earliest `deadline_at` so a tight loop is not held
   open for a robot that can wait. `--radio-budget-ms` (default 0 on LAN)
   is reserved on that deadline so wait and infer cannot spend the last hop.
+  When more robots wait than `--max-batch`, the tightest deadline is inferred
+  first.
 - p50 / p99 instrumentation without logging observations.
 - Second robot on the same GPU only after p99 holds.
 - A robot_id that goes silent for `--robot-idle-ms` (default 30 s; 0 never
@@ -47,7 +49,8 @@ camera frames, joints, or actions.
 
 The HTTP node now waits `--batch-window-ms` (default 8 ms) to form a batch,
 or until the earliest `deadline_at` minus `--radio-budget-ms`, coalesces to one observation per robot,
-and runs `Policy::infer_batch`.
+and runs `Policy::infer_batch`. Extra waiters past `--max-batch` stay queued
+and are taken earliest-deadline-first.
 `GET /metrics` is the p50/p99 surface. Default `--warmup-robots 1` admits the
 first robot immediately; further robots get 503 until chunk p99 is under
 `--admit-p99-ms`. An admitted robot that stops sending observations is

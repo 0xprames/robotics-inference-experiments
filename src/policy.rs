@@ -88,6 +88,34 @@ impl Policy for GatePolicy {
 }
 
 #[cfg(test)]
+#[derive(Clone)]
+pub(crate) struct RecordPolicy {
+    pub entered: std::sync::Arc<tokio::sync::Notify>,
+    pub hold: std::sync::Arc<tokio::sync::Mutex<()>>,
+    pub order: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+#[cfg(test)]
+#[async_trait]
+impl Policy for RecordPolicy {
+    async fn infer_batch(
+        &self,
+        observations: &[Observation],
+        _timeout: Duration,
+    ) -> Vec<ActionChunk> {
+        {
+            let mut order = self.order.lock().expect("order");
+            for observation in observations {
+                order.push(observation.robot_id.clone());
+            }
+        }
+        self.entered.notify_one();
+        let _guard = self.hold.lock().await;
+        observations.iter().map(hold_chunk).collect()
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use chrono::{Duration, Utc};
 
