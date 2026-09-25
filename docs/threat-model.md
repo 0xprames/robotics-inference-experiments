@@ -34,6 +34,7 @@ A future control plane is not in the observation or action path.
   whose `valid_until` has passed is also dropped on the way out; the robot
   client treats that as System 1. A full `--queue-depth` is the same
   fail-closed path (204 / stream silence), not a 503 that invites retry.
+  Waiting slots are per robot, so one arm cannot occupy the whole GPU queue.
   The fleet batch window itself closes at the earliest deadline so waiting
   for more robots cannot make the first one late. A `sequence` that does
   not increase for an admitted robot is dropped the same way.

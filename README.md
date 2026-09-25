@@ -126,8 +126,9 @@ WebPKI roots are disabled.
 
 Observations that arrive in the same `--batch-window-ms` are inferred as one
 batch (one slot per robot), unless an earlier `deadline_at` closes the window
-first. `--queue-depth` (default 256) bounds in-flight
-observations; overflow is **204** / stream silence so the robot stays on
+first. `--queue-depth` (default 256) is distinct robots waiting behind an
+in-flight batch — one observation per robot; a newer sequence replaces the
+waiting one. Overflow is **204** / stream silence so the robot stays on
 System 1 instead of retrying into a full GPU. `/metrics` exposes p50/p99 of chunk latency with no
 observation bodies. A new `robot_id` past `--warmup-robots` is **503** until
 that p99 is at or under `--admit-p99-ms`. A silent `robot_id` is forgotten
@@ -154,7 +155,7 @@ same observation/chunk contract without a persistent stream.
 ## Status
 
 Fake: GR00T/π0/TensorRT weights, ROS2, RF schedule. Real: deadline drop,
-windowed fleet batching (deadline-clamped), p50/p99, p99 admission gate, idle robot eviction, monotonic sequence, queue backpressure, loopback HTTP or
+windowed fleet batching (deadline-clamped), p50/p99, p99 admission gate, idle robot eviction, monotonic sequence, per-robot queue, queue backpressure, loopback HTTP or
 Unix-socket sidecar, digest-pinned local artifacts, local candidate rollback,
 outbound NodeReport (optional mTLS, fleet mux gauges including admit denials), streaming gRPC Control (persistent session), robot loop
 fail-closed to System 1, expired-chunk drop, bounded camera frames,

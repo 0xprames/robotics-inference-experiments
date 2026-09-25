@@ -1,9 +1,9 @@
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use chrono::Utc;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{Notify, oneshot};
 use tracing::info;
 
 use crate::config::Config;
@@ -22,27 +22,66 @@ struct Pending {
     respond: oneshot::Sender<ActOutcome>,
 }
 
+struct Queue {
+    items: HashMap<String, Pending>,
+}
+
+struct Shared {
+    queue: Mutex<Queue>,
+    notify: Notify,
+}
+
 #[derive(Clone)]
 pub struct Batcher {
-    tx: mpsc::Sender<Pending>,
+    shared: Arc<Shared>,
+    metrics: Metrics,
+    queue_depth: usize,
 }
 
 impl Batcher {
     pub fn spawn(config: Config, policy: Arc<dyn Policy>, metrics: Metrics) -> Self {
-        let (tx, rx) = mpsc::channel(config.queue_depth());
-        tokio::spawn(run(rx, config, policy, metrics));
-        Self { tx }
+        let shared = Arc::new(Shared {
+            queue: Mutex::new(Queue {
+                items: HashMap::new(),
+            }),
+            notify: Notify::new(),
+        });
+        let worker = Arc::clone(&shared);
+        tokio::spawn(run(
+            worker,
+            config.clone(),
+            Arc::clone(&policy),
+            metrics.clone(),
+        ));
+        Self {
+            shared,
+            metrics,
+            queue_depth: config.queue_depth(),
+        }
     }
 
     pub async fn submit(&self, observation: Observation) -> Result<ActOutcome, SubmitError> {
         let (respond, rx) = oneshot::channel();
-        self.tx
-            .try_send(Pending {
-                observation,
-                received_at: Instant::now(),
-                respond,
-            })
-            .map_err(|_| SubmitError::Backpressure)?;
+        let robot_id = observation.robot_id.clone();
+        let pending = Pending {
+            observation,
+            received_at: Instant::now(),
+            respond,
+        };
+        {
+            let mut queue = self.shared.queue.lock().expect("batcher lock");
+            if !queue.items.contains_key(&robot_id) && queue.items.len() >= self.queue_depth {
+                return Err(SubmitError::Backpressure);
+            }
+            if let Some(older) = queue.items.insert(robot_id, pending) {
+                self.metrics.record_superseded();
+                let _ = older.respond.send(ActOutcome::Late {
+                    robot_id: older.observation.robot_id,
+                    sequence: older.observation.sequence,
+                });
+            }
+        }
+        self.shared.notify.notify_waiters();
         rx.await.map_err(|_| SubmitError::Canceled)
     }
 }
@@ -53,43 +92,83 @@ pub enum SubmitError {
     Canceled,
 }
 
-async fn run(
-    mut rx: mpsc::Receiver<Pending>,
-    config: Config,
-    policy: Arc<dyn Policy>,
-    metrics: Metrics,
-) {
+async fn run(shared: Arc<Shared>, config: Config, policy: Arc<dyn Policy>, metrics: Metrics) {
     loop {
-        let Some(first) = rx.recv().await else {
-            return;
-        };
-        let mut batch = vec![first];
-        let mut window_end = tokio::time::Instant::now()
-            + wait_for_deadline(
-                batch[0].observation.deadline_at,
-                Utc::now(),
-                config.batch_window,
-            );
-        while batch.len() < config.max_batch() {
-            match tokio::time::timeout_at(window_end, rx.recv()).await {
-                Ok(Some(item)) => {
-                    let item_end = tokio::time::Instant::now()
-                        + wait_for_deadline(
-                            item.observation.deadline_at,
-                            Utc::now(),
-                            config.batch_window,
-                        );
-                    if item_end < window_end {
-                        window_end = item_end;
-                    }
-                    batch.push(item);
+        let window_end = loop {
+            let notified = shared.notify.notified();
+            let end = {
+                let queue = shared.queue.lock().expect("batcher lock");
+                if queue.items.is_empty() {
+                    None
+                } else {
+                    Some(window_close(&queue.items, config.batch_window))
                 }
-                Ok(None) => break,
-                Err(_) => break,
+            };
+            match end {
+                Some(end) => break end,
+                None => notified.await,
             }
+        };
+        wait_window(&shared, window_end, config.batch_window).await;
+        let batch = {
+            let mut queue = shared.queue.lock().expect("batcher lock");
+            take_batch(&mut queue, config.max_batch())
+        };
+        if batch.is_empty() {
+            continue;
         }
         dispatch(batch, &policy, &metrics, config.policy_timeout).await;
     }
+}
+
+async fn wait_window(
+    shared: &Shared,
+    mut window_end: tokio::time::Instant,
+    batch_window: std::time::Duration,
+) {
+    loop {
+        match tokio::time::timeout_at(window_end, shared.notify.notified()).await {
+            Ok(()) => {
+                let queue = shared.queue.lock().expect("batcher lock");
+                if queue.items.is_empty() {
+                    return;
+                }
+                let tighter = window_close(&queue.items, batch_window);
+                if tighter < window_end {
+                    window_end = tighter;
+                }
+            }
+            Err(_) => return,
+        }
+    }
+}
+
+fn window_close(
+    items: &HashMap<String, Pending>,
+    batch_window: std::time::Duration,
+) -> tokio::time::Instant {
+    let now = tokio::time::Instant::now();
+    let utc = Utc::now();
+    items
+        .values()
+        .map(|pending| now + wait_for_deadline(pending.observation.deadline_at, utc, batch_window))
+        .min()
+        .unwrap_or(now)
+}
+
+fn take_batch(queue: &mut Queue, max_batch: usize) -> Vec<Pending> {
+    let mut all: Vec<Pending> = queue.items.drain().map(|(_, pending)| pending).collect();
+    all.sort_by_key(|pending| pending.received_at);
+    if all.len() <= max_batch {
+        return all;
+    }
+    let rest = all.split_off(max_batch);
+    for pending in rest {
+        queue
+            .items
+            .insert(pending.observation.robot_id.clone(), pending);
+    }
+    all
 }
 
 async fn dispatch(

@@ -38,7 +38,7 @@ struct Cli {
     /// Maximum robots inferred together.
     #[arg(long, default_value_t = 8)]
     max_batch: usize,
-    /// In-flight observations the node will queue. Overflow is 204 / silence.
+    /// Distinct robots that may wait behind an in-flight batch. Overflow is 204 / silence.
     #[arg(long, default_value_t = 256)]
     queue_depth: usize,
     /// Refuse a new robot while chunk p99 exceeds this many milliseconds.
