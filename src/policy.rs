@@ -56,6 +56,38 @@ pub fn is_stale_after_hop(chunk: &ActionChunk, now: DateTime<Utc>, radio: Durati
     }
 }
 
+/// Keep the prefix of steps that fit before `valid_until` minus radio. Empty is None.
+pub fn trim_chunk(
+    mut chunk: ActionChunk,
+    now: DateTime<Utc>,
+    radio: Duration,
+) -> Option<ActionChunk> {
+    if is_stale_after_hop(&chunk, now, radio) {
+        return None;
+    }
+    let budget = chunk
+        .valid_until
+        .signed_duration_since(now)
+        .to_std()
+        .unwrap_or(Duration::ZERO)
+        .saturating_sub(radio);
+    let mut used = Duration::ZERO;
+    let mut keep = Vec::new();
+    for step in chunk.steps {
+        let step_dur = Duration::from_millis(u64::from(step.duration_ms));
+        if used.saturating_add(step_dur) > budget {
+            break;
+        }
+        used = used.saturating_add(step_dur);
+        keep.push(step);
+    }
+    if keep.is_empty() {
+        return None;
+    }
+    chunk.steps = keep;
+    Some(chunk)
+}
+
 pub fn hold_chunk(observation: &Observation) -> ActionChunk {
     let joints = if observation.proprioception.joint_positions.is_empty() {
         vec![0.0]
@@ -159,11 +191,43 @@ impl Policy for RecordPolicy {
 }
 
 #[cfg(test)]
+#[derive(Clone)]
+pub(crate) struct LongChunkPolicy {
+    pub steps: usize,
+    pub duration_ms: u32,
+}
+
+#[cfg(test)]
+#[async_trait]
+impl Policy for LongChunkPolicy {
+    async fn infer_batch(
+        &self,
+        observations: &[Observation],
+        _timeout: Duration,
+    ) -> Vec<ActionChunk> {
+        observations
+            .iter()
+            .map(|observation| {
+                let mut chunk = hold_chunk(observation);
+                let joints = chunk.steps[0].joint_positions.clone();
+                chunk.steps = (0..self.steps)
+                    .map(|_| ActionStep {
+                        joint_positions: joints.clone(),
+                        duration_ms: self.duration_ms,
+                    })
+                    .collect();
+                chunk
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use chrono::{Duration, Utc};
 
     use super::{hold_chunk, is_late, is_stale};
-    use crate::protocol::{Observation, Proprioception};
+    use crate::protocol::{ActionStep, Observation, Proprioception};
 
     fn observation(late: bool) -> Observation {
         let now = Utc::now();
@@ -300,6 +364,39 @@ mod tests {
             now,
             std::time::Duration::ZERO
         ));
+    }
+
+    #[test]
+    fn trim_keeps_only_steps_that_fit() {
+        let now = Utc::now();
+        let mut chunk = hold_chunk(&observation(false));
+        chunk.valid_until = now + Duration::milliseconds(80);
+        chunk.steps = vec![
+            ActionStep {
+                joint_positions: vec![1.0],
+                duration_ms: 50,
+            },
+            ActionStep {
+                joint_positions: vec![2.0],
+                duration_ms: 50,
+            },
+            ActionStep {
+                joint_positions: vec![3.0],
+                duration_ms: 50,
+            },
+        ];
+        let trimmed = super::trim_chunk(chunk, now, std::time::Duration::ZERO).unwrap();
+        assert_eq!(trimmed.steps.len(), 1);
+        assert_eq!(trimmed.steps[0].joint_positions, vec![1.0]);
+    }
+
+    #[test]
+    fn trim_drops_when_the_first_step_cannot_fit() {
+        let now = Utc::now();
+        let mut chunk = hold_chunk(&observation(false));
+        chunk.valid_until = now + Duration::milliseconds(20);
+        chunk.steps[0].duration_ms = 50;
+        assert!(super::trim_chunk(chunk, now, std::time::Duration::ZERO).is_none());
     }
 
     #[test]

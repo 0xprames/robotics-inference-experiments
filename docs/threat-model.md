@@ -44,7 +44,9 @@ A future control plane is not in the observation or action path.
   for more robots cannot make the first one late. `--radio-budget-ms`
   (default 0) is subtracted from that deadline so the last hop still has
   time after infer; the node does not measure the radio. A chunk that would
-  expire on that hop is dropped the same as a stale `valid_until`. When more robots
+  expire on that hop is dropped the same as a stale `valid_until`. Steps that
+  would play past that leftover are stripped; if none remain, the chunk is
+  dropped. When more robots
   wait than `--max-batch`, the tightest deadline is inferred first so a slack
   arm cannot delay a tight loop. A `sequence` that does
   not increase for an admitted robot is dropped the same way.

@@ -8,7 +8,7 @@ use tracing::info;
 
 use crate::config::Config;
 use crate::metrics::Metrics;
-use crate::policy::{Policy, fail_closed, is_stale_after_hop};
+use crate::policy::{Policy, fail_closed, trim_chunk};
 use crate::protocol::{ActionChunk, Observation};
 
 pub enum ActOutcome {
@@ -246,20 +246,22 @@ async fn dispatch(
 
     let mut by_robot: HashMap<String, ActionChunk> = chunks
         .into_iter()
-        .filter(|chunk| !is_stale_after_hop(chunk, now, radio_budget))
+        .filter_map(|chunk| trim_chunk(chunk, now, radio_budget))
         .map(|chunk| (chunk.robot_id.clone(), chunk))
         .collect();
     let mut served = 0_usize;
     for pending in ready {
         match by_robot.remove(&pending.observation.robot_id) {
-            Some(chunk)
-                if !fail_closed(&pending.observation, Utc::now(), max_age, max_horizon)
-                    && !is_stale_after_hop(&chunk, Utc::now(), radio_budget) =>
-            {
-                served += 1;
-                let latency = pending.received_at.elapsed();
-                metrics.record_serve(latency);
-                let _ = pending.respond.send(ActOutcome::Chunk(chunk));
+            Some(chunk) if !fail_closed(&pending.observation, Utc::now(), max_age, max_horizon) => {
+                match trim_chunk(chunk, Utc::now(), radio_budget) {
+                    Some(chunk) => {
+                        served += 1;
+                        let latency = pending.received_at.elapsed();
+                        metrics.record_serve(latency);
+                        let _ = pending.respond.send(ActOutcome::Chunk(chunk));
+                    }
+                    None => reply_late(pending, metrics),
+                }
             }
             _ => reply_late(pending, metrics),
         }

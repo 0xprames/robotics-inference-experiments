@@ -18,7 +18,8 @@ camera frames, joints, or actions.
   are older than that, so a replayed frame with a fresh deadline cannot
   look on-time. `--max-horizon-ms` (default 250; 0 never) drops a beat whose
   `deadline_at` is farther than that, so a chunk cannot stay valid for an
-  hour on a 10 ms loop. A chunk past `valid_until` is not delivered. Oversized camera frames
+  hour on a 10 ms loop. A returned chunk is trimmed to the prefix of steps
+  that fit before `valid_until` minus radio; an empty prefix is 204. A chunk past `valid_until` is not delivered. Oversized camera frames
   are rejected before they enter the batch.
 - Speak a documented protocol (proto + HTTP + gRPC `Control` stream), not chat completions.
   A robot can keep one `Control` stream open; late beats are silence, not a

@@ -1017,6 +1017,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn long_chunk_is_trimmed_to_the_remaining_deadline() {
+        let app = router_with_policy(
+            Config {
+                batch_window: Duration::from_millis(1),
+                warmup_robots: 8,
+                ..test_config()
+            },
+            Arc::new(crate::policy::LongChunkPolicy {
+                steps: 4,
+                duration_ms: 50,
+            }),
+        );
+        let (status, body) = post_act_on(
+            app,
+            observation_due_in("arm-01", 1, ChronoDuration::milliseconds(80)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let chunk: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(chunk["steps"].as_array().unwrap().len(), 1);
+        assert_eq!(chunk["steps"][0]["duration_ms"], 50);
+    }
+
+    #[tokio::test]
     async fn http_sidecar_feeds_chunks() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
