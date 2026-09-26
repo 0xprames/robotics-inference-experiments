@@ -5,7 +5,7 @@
 The node owns deadlines, fleet batching, admission, and fail-closed delivery.
 A VLA runtime owns generation. Onboard System 1 owns servo and local fallback.
 
-Last pass: 2026-09-23.
+Last pass: 2026-09-26.
 
 ## How to sort a new name
 
@@ -23,6 +23,38 @@ If a product does not drop a late chunk and does not batch a fleet, it is not
 in our lane even if it says “robot inference.”
 
 ## Tracked
+
+### Kairos — physical-AI serving
+
+- **Bucket:** site fleet mux, plus a hybrid edge/cloud tier.
+- **Segment:** research serving system for fleets of VLA / VAM / WAM robots.
+  Princeton and Microsoft. Paper, not a product. Authors say they will
+  open source it after publication. Built in Python on LeRobot.
+- **Ships:** a gRPC loop where each round carries a task id, a monotonic
+  round id, the observation, and the previous execution interval. The
+  server trims the returned chunk to a dynamic execution horizon taken
+  from diffusion-step confidence, batches up to a profiled saturation
+  point, and orders robots by wait ratio (time spent waiting divided by
+  task lifetime), counting arm-motion time as well as GPU time. Edge is
+  preferred. A request moves to the cloud when that round trip beats the
+  edge queue. A queued observation that has gone stale is fetched again
+  and still served. Reported average task-latency cuts are 31.8–66.5%
+  against vLLM FIFO and Autellix, and 20.4% → 42.8% from 10 to 100 robots
+  on a fixed task set. Real-robot eval is a bimanual SO-101.
+- **Late actions:** the chunk is shortened, not dropped. There is no 204,
+  no silence, and no fail-closed onboard System 1.
+- **Fleet batch:** yes.
+- **Not:** site-LAN bind, digest-pinned artifacts, radio budget, a hard
+  `deadline_at`. Cloud placement is part of the scheduler.
+- **Relation:** nearest published design for the mux job, and the one to
+  read before a rework. Worth stealing only as ideas: execution-interval
+  metadata on the request, trimming the executable prefix of a chunk, and
+  scheduling by when the arm next needs a chunk. Importing the design
+  whole adds cloud spill and replaces “late means silence” with “late
+  means refetch and trim.” That is a different product from this node,
+  and it is not Dropbear’s hosted catalog either.
+- **Links:** https://arxiv.org/abs/2605.11381
+- **Reviewed:** 2026-09-26 (arXiv abstract and body).
 
 ### General Instinct — InstinctFlash
 
