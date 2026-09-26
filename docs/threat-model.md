@@ -30,8 +30,9 @@ A future control plane is not in the observation or action path.
   and disables HTTP proxies on the TCP client, so factory frames cannot be
   steered off-box by `HTTP_PROXY`. Unix sockets keep the same-box sidecar
   off TCP entirely.
-- A late action chunk is dropped, never queued onto the next beat. A chunk
-  whose `valid_until` has passed is also dropped on the way out; the robot
+- A late action chunk is dropped, never queued onto the next beat. A beat
+  whose `captured_at` is in the future is dropped the same way, so a skewed
+  clock cannot look on-time. A chunk whose `valid_until` has passed is also dropped on the way out; the robot
   client treats that as System 1. A full `--queue-depth` is the same
   fail-closed path (204 / stream silence), not a 503 that invites retry.
   Waiting slots are per robot, so one arm cannot occupy the whole GPU queue.

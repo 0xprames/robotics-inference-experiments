@@ -13,7 +13,8 @@ camera frames, joints, or actions.
 
 - Accept an observation (cameras, proprioception, timestamp, deadline, robot id).
 - Return an action chunk with a validity horizon, or drop it if late.
-  A chunk past `valid_until` is not delivered. Oversized camera frames
+  A `captured_at` in the future is the same drop (clock skew cannot look
+  on-time). A chunk past `valid_until` is not delivered. Oversized camera frames
   are rejected before they enter the batch.
 - Speak a documented protocol (proto + HTTP + gRPC `Control` stream), not chat completions.
   A robot can keep one `Control` stream open; late beats are silence, not a

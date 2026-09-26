@@ -344,6 +344,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn future_captured_stream_is_silent() {
+        let (addr, _) = start_server().await;
+        let mut client = client(addr).await;
+        let now = Utc::now();
+        let captured = now + chrono::Duration::seconds(2);
+        let deadline = now + chrono::Duration::seconds(5);
+        let mut observation = proto_observation("arm-01", 4, false);
+        observation.captured_at = Some(prost_types::Timestamp {
+            seconds: captured.timestamp(),
+            nanos: captured.timestamp_subsec_nanos() as i32,
+        });
+        observation.deadline_at = Some(prost_types::Timestamp {
+            seconds: deadline.timestamp(),
+            nanos: deadline.timestamp_subsec_nanos() as i32,
+        });
+        let request = Request::new(tokio_stream::iter([observation]));
+        let mut outbound = client.control(request).await.unwrap().into_inner();
+        assert!(outbound.next().await.is_none());
+    }
+
+    #[tokio::test]
     async fn oversized_jpeg_stream_is_silent() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();

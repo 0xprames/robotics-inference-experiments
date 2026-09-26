@@ -5,8 +5,9 @@ use chrono::{DateTime, Utc};
 
 use crate::protocol::{ActionChunk, ActionStep, Observation};
 
+/// Late if the deadline has passed, or `captured_at` is in the future (clock skew).
 pub fn is_late(observation: &Observation, now: DateTime<Utc>) -> bool {
-    now >= observation.deadline_at
+    now >= observation.deadline_at || observation.captured_at > now
 }
 
 pub fn is_stale(chunk: &ActionChunk, now: DateTime<Utc>) -> bool {
@@ -158,6 +159,15 @@ mod tests {
     #[test]
     fn on_time_observation_is_not_dropped() {
         assert!(!is_late(&observation(false), Utc::now()));
+    }
+
+    #[test]
+    fn future_captured_at_is_dropped() {
+        let now = Utc::now();
+        let mut observation = observation(false);
+        observation.captured_at = now + Duration::seconds(1);
+        observation.deadline_at = now + Duration::seconds(5);
+        assert!(is_late(&observation, now));
     }
 
     #[test]

@@ -359,6 +359,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn future_captured_at_is_system1() {
+        let now = Utc::now();
+        let (status, body) = post_act(json!({
+            "robot_id": "arm-01",
+            "sequence": 1,
+            "captured_at": now + ChronoDuration::seconds(2),
+            "deadline_at": now + ChronoDuration::seconds(5),
+            "proprioception": { "joint_positions": [0.2] }
+        }))
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert!(body.is_empty());
+    }
+
+    #[tokio::test]
     async fn ros2_beat_returns_a_trajectory() {
         let (status, body) = post_ros2(ros2_beat("arm-01", 3, 80)).await;
         assert_eq!(status, StatusCode::OK);
