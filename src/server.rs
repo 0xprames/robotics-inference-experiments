@@ -17,7 +17,7 @@ use crate::admission::Decision;
 use crate::app::App;
 use crate::batcher::{ActOutcome, SubmitError};
 use crate::config::Config;
-use crate::policy::{HoldPolicy, Policy, is_late};
+use crate::policy::{HoldPolicy, Policy, fail_closed};
 use crate::protocol::{FrameError, Observation, check_frames};
 use crate::report::ReportTls;
 use crate::ros2::{Ros2Beat, Ros2Error, chunk_to_joint_trajectory, observation_from_ros2};
@@ -138,7 +138,7 @@ enum ActResult {
 }
 
 async fn handle_act(app: &App, observation: Observation) -> ActResult {
-    if is_late(&observation, Utc::now()) {
+    if fail_closed(&observation, Utc::now(), app.config.max_age) {
         info!(
             robot_id = %observation.robot_id,
             sequence = observation.sequence,
@@ -287,6 +287,7 @@ mod tests {
             max_cameras: 8,
             max_jpeg_bytes: 512 * 1024,
             robot_idle: Duration::ZERO,
+            max_age: Duration::ZERO,
         }
     }
 
@@ -368,6 +369,28 @@ mod tests {
             "deadline_at": now + ChronoDuration::seconds(5),
             "proprioception": { "joint_positions": [0.2] }
         }))
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert!(body.is_empty());
+    }
+
+    #[tokio::test]
+    async fn old_captured_at_is_system1() {
+        let now = Utc::now();
+        let (status, body) = post_act_on(
+            router(Config {
+                max_age: Duration::from_millis(20),
+                warmup_robots: 8,
+                ..test_config()
+            }),
+            json!({
+                "robot_id": "arm-01",
+                "sequence": 1,
+                "captured_at": now - ChronoDuration::milliseconds(80),
+                "deadline_at": now + ChronoDuration::seconds(1),
+                "proprioception": { "joint_positions": [0.2] }
+            }),
+        )
         .await;
         assert_eq!(status, StatusCode::NO_CONTENT);
         assert!(body.is_empty());

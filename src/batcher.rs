@@ -8,7 +8,7 @@ use tracing::info;
 
 use crate::config::Config;
 use crate::metrics::Metrics;
-use crate::policy::{Policy, is_late, is_stale_after_hop};
+use crate::policy::{Policy, fail_closed, is_stale_after_hop};
 use crate::protocol::{ActionChunk, Observation};
 
 pub enum ActOutcome {
@@ -133,6 +133,7 @@ async fn run(shared: Arc<Shared>, config: Config, policy: Arc<dyn Policy>, metri
             &metrics,
             config.policy_timeout,
             config.radio_budget,
+            config.max_age,
         )
         .await;
     }
@@ -208,12 +209,13 @@ async fn dispatch(
     metrics: &Metrics,
     policy_timeout: std::time::Duration,
     radio_budget: std::time::Duration,
+    max_age: std::time::Duration,
 ) {
     let coalesced = coalesce(batch, metrics);
     let now = Utc::now();
     let mut ready = Vec::new();
     for pending in coalesced {
-        if is_late(&pending.observation, now) {
+        if fail_closed(&pending.observation, now, max_age) {
             reply_late(pending, metrics);
             continue;
         }
@@ -249,7 +251,7 @@ async fn dispatch(
     for pending in ready {
         match by_robot.remove(&pending.observation.robot_id) {
             Some(chunk)
-                if !is_late(&pending.observation, Utc::now())
+                if !fail_closed(&pending.observation, Utc::now(), max_age)
                     && !is_stale_after_hop(&chunk, Utc::now(), radio_budget) =>
             {
                 served += 1;

@@ -10,6 +10,21 @@ pub fn is_late(observation: &Observation, now: DateTime<Utc>) -> bool {
     now >= observation.deadline_at || observation.captured_at > now
 }
 
+/// Aged if `captured_at` is older than `max_age`. Zero `max_age` never ages out.
+pub fn is_too_old(observation: &Observation, now: DateTime<Utc>, max_age: Duration) -> bool {
+    if max_age.is_zero() {
+        return false;
+    }
+    now.signed_duration_since(observation.captured_at)
+        .to_std()
+        .is_ok_and(|age| age > max_age)
+}
+
+/// Drop if late, skewed, or older than `max_age`.
+pub fn fail_closed(observation: &Observation, now: DateTime<Utc>, max_age: Duration) -> bool {
+    is_late(observation, now) || is_too_old(observation, now, max_age)
+}
+
 pub fn is_stale(chunk: &ActionChunk, now: DateTime<Utc>) -> bool {
     is_stale_after_hop(chunk, now, Duration::ZERO)
 }
@@ -168,6 +183,35 @@ mod tests {
         observation.captured_at = now + Duration::seconds(1);
         observation.deadline_at = now + Duration::seconds(5);
         assert!(is_late(&observation, now));
+    }
+
+    #[test]
+    fn old_captured_at_is_dropped() {
+        let now = Utc::now();
+        let mut observation = observation(false);
+        observation.captured_at = now - Duration::milliseconds(50);
+        observation.deadline_at = now + Duration::seconds(1);
+        assert!(!is_late(&observation, now));
+        assert!(super::is_too_old(
+            &observation,
+            now,
+            std::time::Duration::from_millis(20)
+        ));
+        assert!(!super::is_too_old(
+            &observation,
+            now,
+            std::time::Duration::from_millis(80)
+        ));
+        assert!(!super::is_too_old(
+            &observation,
+            now,
+            std::time::Duration::ZERO
+        ));
+        assert!(super::fail_closed(
+            &observation,
+            now,
+            std::time::Duration::from_millis(20)
+        ));
     }
 
     #[test]

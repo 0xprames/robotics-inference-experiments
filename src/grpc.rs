@@ -11,7 +11,7 @@ use tracing::info;
 use crate::admission::Decision;
 use crate::app::App;
 use crate::batcher::{ActOutcome, SubmitError};
-use crate::policy::is_late;
+use crate::policy::fail_closed;
 use crate::protocol::{
     ActionChunk, ActionStep, CameraFrame, Observation, Proprioception, check_frames,
 };
@@ -87,7 +87,7 @@ impl RobotInference for ControlService {
                 {
                     continue;
                 }
-                if is_late(&observation, Utc::now()) {
+                if fail_closed(&observation, Utc::now(), app.config.max_age) {
                     info!(
                         robot_id = %observation.robot_id,
                         sequence = observation.sequence,
@@ -270,6 +270,7 @@ mod tests {
             max_cameras: 8,
             max_jpeg_bytes: 512 * 1024,
             robot_idle: Duration::ZERO,
+            max_age: Duration::ZERO,
         }
     }
 
@@ -350,6 +351,43 @@ mod tests {
         let now = Utc::now();
         let captured = now + chrono::Duration::seconds(2);
         let deadline = now + chrono::Duration::seconds(5);
+        let mut observation = proto_observation("arm-01", 4, false);
+        observation.captured_at = Some(prost_types::Timestamp {
+            seconds: captured.timestamp(),
+            nanos: captured.timestamp_subsec_nanos() as i32,
+        });
+        observation.deadline_at = Some(prost_types::Timestamp {
+            seconds: deadline.timestamp(),
+            nanos: deadline.timestamp_subsec_nanos() as i32,
+        });
+        let request = Request::new(tokio_stream::iter([observation]));
+        let mut outbound = client.control(request).await.unwrap().into_inner();
+        assert!(outbound.next().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn old_captured_stream_is_silent() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(listener);
+        let app = App::new(
+            Config {
+                max_age: Duration::from_millis(20),
+                ..test_config()
+            },
+            Arc::new(HoldPolicy::default()),
+        );
+        let serving = app.clone();
+        tokio::spawn(async move {
+            serve_grpc(addr, serving, std::future::pending(), None)
+                .await
+                .unwrap();
+        });
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        let mut client = client(addr).await;
+        let now = Utc::now();
+        let captured = now - chrono::Duration::milliseconds(80);
+        let deadline = now + chrono::Duration::seconds(1);
         let mut observation = proto_observation("arm-01", 4, false);
         observation.captured_at = Some(prost_types::Timestamp {
             seconds: captured.timestamp(),

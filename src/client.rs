@@ -248,6 +248,7 @@ mod tests {
             max_cameras: 8,
             max_jpeg_bytes: 512 * 1024,
             robot_idle: Duration::ZERO,
+            max_age: Duration::ZERO,
         }
     }
 

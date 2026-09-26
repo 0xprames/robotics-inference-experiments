@@ -25,6 +25,8 @@ pub struct Config {
     pub max_jpeg_bytes: usize,
     /// Drop a robot_id that has not observed in this long. Zero never forgets.
     pub robot_idle: Duration,
+    /// Drop a beat whose captured_at is older than this. Zero never ages out.
+    pub max_age: Duration,
 }
 
 impl Default for Config {
@@ -41,6 +43,7 @@ impl Default for Config {
             max_cameras: 8,
             max_jpeg_bytes: 512 * 1024,
             robot_idle: Duration::from_secs(30),
+            max_age: Duration::from_millis(100),
         }
     }
 }

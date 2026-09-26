@@ -65,6 +65,9 @@ struct Cli {
     /// Forget a robot_id after this many idle milliseconds. 0 never forgets.
     #[arg(long, default_value_t = 30000)]
     robot_idle_ms: u64,
+    /// Drop a beat older than this many milliseconds. 0 never ages out.
+    #[arg(long, default_value_t = 100)]
+    max_age_ms: u64,
     /// `hold` copies joints. `http` calls a loopback or unix VLA sidecar.
     #[arg(long, value_enum, default_value_t = PolicyKind::Hold)]
     policy: PolicyKind,
@@ -144,6 +147,7 @@ async fn main() -> Result<()> {
         max_cameras: cli.max_cameras,
         max_jpeg_bytes: cli.max_jpeg_bytes,
         robot_idle: Duration::from_millis(cli.robot_idle_ms),
+        max_age: Duration::from_millis(cli.max_age_ms),
     };
     let policy: Arc<dyn Policy> = match cli.policy {
         PolicyKind::Hold => Arc::new(HoldPolicy::default()),
@@ -215,6 +219,7 @@ async fn main() -> Result<()> {
         batch_window_ms = cli.batch_window_ms,
         radio_budget_ms = cli.radio_budget_ms,
         max_batch = cli.max_batch,
+        max_age_ms = cli.max_age_ms,
         admit_p99_ms = cli.admit_p99_ms,
         policy = ?cli.policy,
         node_id = %cli.node_id,
