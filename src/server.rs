@@ -138,7 +138,12 @@ enum ActResult {
 }
 
 async fn handle_act(app: &App, observation: Observation) -> ActResult {
-    if fail_closed(&observation, Utc::now(), app.config.max_age) {
+    if fail_closed(
+        &observation,
+        Utc::now(),
+        app.config.max_age,
+        app.config.max_horizon,
+    ) {
         info!(
             robot_id = %observation.robot_id,
             sequence = observation.sequence,
@@ -288,6 +293,7 @@ mod tests {
             max_jpeg_bytes: 512 * 1024,
             robot_idle: Duration::ZERO,
             max_age: Duration::ZERO,
+            max_horizon: Duration::ZERO,
         }
     }
 
@@ -388,6 +394,28 @@ mod tests {
                 "sequence": 1,
                 "captured_at": now - ChronoDuration::milliseconds(80),
                 "deadline_at": now + ChronoDuration::seconds(1),
+                "proprioception": { "joint_positions": [0.2] }
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert!(body.is_empty());
+    }
+
+    #[tokio::test]
+    async fn far_deadline_is_system1() {
+        let now = Utc::now();
+        let (status, body) = post_act_on(
+            router(Config {
+                max_horizon: Duration::from_millis(250),
+                warmup_robots: 8,
+                ..test_config()
+            }),
+            json!({
+                "robot_id": "arm-01",
+                "sequence": 1,
+                "captured_at": now,
+                "deadline_at": now + ChronoDuration::seconds(5),
                 "proprioception": { "joint_positions": [0.2] }
             }),
         )

@@ -27,6 +27,8 @@ pub struct Config {
     pub robot_idle: Duration,
     /// Drop a beat whose captured_at is older than this. Zero never ages out.
     pub max_age: Duration,
+    /// Drop a beat whose deadline_at is farther than this. Zero never caps the horizon.
+    pub max_horizon: Duration,
 }
 
 impl Default for Config {
@@ -44,6 +46,7 @@ impl Default for Config {
             max_jpeg_bytes: 512 * 1024,
             robot_idle: Duration::from_secs(30),
             max_age: Duration::from_millis(100),
+            max_horizon: Duration::from_millis(250),
         }
     }
 }

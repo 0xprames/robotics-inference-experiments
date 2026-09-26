@@ -134,6 +134,7 @@ async fn run(shared: Arc<Shared>, config: Config, policy: Arc<dyn Policy>, metri
             config.policy_timeout,
             config.radio_budget,
             config.max_age,
+            config.max_horizon,
         )
         .await;
     }
@@ -210,12 +211,13 @@ async fn dispatch(
     policy_timeout: std::time::Duration,
     radio_budget: std::time::Duration,
     max_age: std::time::Duration,
+    max_horizon: std::time::Duration,
 ) {
     let coalesced = coalesce(batch, metrics);
     let now = Utc::now();
     let mut ready = Vec::new();
     for pending in coalesced {
-        if fail_closed(&pending.observation, now, max_age) {
+        if fail_closed(&pending.observation, now, max_age, max_horizon) {
             reply_late(pending, metrics);
             continue;
         }
@@ -251,7 +253,7 @@ async fn dispatch(
     for pending in ready {
         match by_robot.remove(&pending.observation.robot_id) {
             Some(chunk)
-                if !fail_closed(&pending.observation, Utc::now(), max_age)
+                if !fail_closed(&pending.observation, Utc::now(), max_age, max_horizon)
                     && !is_stale_after_hop(&chunk, Utc::now(), radio_budget) =>
             {
                 served += 1;

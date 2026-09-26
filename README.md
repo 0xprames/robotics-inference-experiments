@@ -157,6 +157,7 @@ that p99 is at or under `--admit-p99-ms`. A silent `robot_id` is forgotten
 after `--robot-idle-ms` (default 30 s; 0 never forgets) so a departed arm
 does not keep a GPU slot. A `captured_at` in the future is **204** / stream silence.
 A beat older than `--max-age-ms` (default 100; 0 never) is the same drop.
+A `deadline_at` farther than `--max-horizon-ms` (default 250; 0 never) is the same drop.
 A `sequence` that does not increase for that
 `robot_id` is **204** / stream silence. `/livez` stays up while the sidecar
 loads; `/readyz` is **503** until it answers. `--max-cameras` (default 8) and
@@ -182,7 +183,7 @@ is the ROS2-shaped adapter onto that path, not a second GPU API.
 
 ## Status
 
-Fake: vendor checkpoints. Real: deadline drop, clock-skew drop, max-age drop,
+Fake: vendor checkpoints. Real: deadline drop, clock-skew drop, max-age drop, max-horizon drop,
 windowed fleet batching (deadline-clamped, radio-budgeted inbound and outbound, earliest-deadline-first), p50/p99, p99 admission gate, idle robot eviction, monotonic sequence, per-robot queue, queue backpressure, loopback HTTP or
 Unix-socket sidecar, digest-pinned local artifacts, local candidate rollback,
 outbound NodeReport (optional mTLS, fleet mux gauges including admit denials), streaming gRPC Control (persistent session), robot loop

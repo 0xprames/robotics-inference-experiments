@@ -20,9 +20,28 @@ pub fn is_too_old(observation: &Observation, now: DateTime<Utc>, max_age: Durati
         .is_ok_and(|age| age > max_age)
 }
 
-/// Drop if late, skewed, or older than `max_age`.
-pub fn fail_closed(observation: &Observation, now: DateTime<Utc>, max_age: Duration) -> bool {
-    is_late(observation, now) || is_too_old(observation, now, max_age)
+/// Drop if late, skewed, older than `max_age`, or farther than `max_horizon`.
+pub fn fail_closed(
+    observation: &Observation,
+    now: DateTime<Utc>,
+    max_age: Duration,
+    max_horizon: Duration,
+) -> bool {
+    is_late(observation, now)
+        || is_too_old(observation, now, max_age)
+        || is_too_far(observation, now, max_horizon)
+}
+
+/// Far if `deadline_at` is farther than `max_horizon`. Zero `max_horizon` never caps.
+pub fn is_too_far(observation: &Observation, now: DateTime<Utc>, max_horizon: Duration) -> bool {
+    if max_horizon.is_zero() {
+        return false;
+    }
+    observation
+        .deadline_at
+        .signed_duration_since(now)
+        .to_std()
+        .is_ok_and(|horizon| horizon > max_horizon)
 }
 
 pub fn is_stale(chunk: &ActionChunk, now: DateTime<Utc>) -> bool {
@@ -210,7 +229,38 @@ mod tests {
         assert!(super::fail_closed(
             &observation,
             now,
-            std::time::Duration::from_millis(20)
+            std::time::Duration::from_millis(20),
+            std::time::Duration::ZERO
+        ));
+    }
+
+    #[test]
+    fn far_deadline_is_dropped() {
+        let now = Utc::now();
+        let mut observation = observation(false);
+        observation.captured_at = now;
+        observation.deadline_at = now + Duration::seconds(5);
+        assert!(!is_late(&observation, now));
+        assert!(super::is_too_far(
+            &observation,
+            now,
+            std::time::Duration::from_millis(250)
+        ));
+        assert!(!super::is_too_far(
+            &observation,
+            now,
+            std::time::Duration::from_secs(10)
+        ));
+        assert!(!super::is_too_far(
+            &observation,
+            now,
+            std::time::Duration::ZERO
+        ));
+        assert!(super::fail_closed(
+            &observation,
+            now,
+            std::time::Duration::ZERO,
+            std::time::Duration::from_millis(250)
         ));
     }
 

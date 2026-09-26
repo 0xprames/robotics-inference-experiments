@@ -87,7 +87,12 @@ impl RobotInference for ControlService {
                 {
                     continue;
                 }
-                if fail_closed(&observation, Utc::now(), app.config.max_age) {
+                if fail_closed(
+                    &observation,
+                    Utc::now(),
+                    app.config.max_age,
+                    app.config.max_horizon,
+                ) {
                     info!(
                         robot_id = %observation.robot_id,
                         sequence = observation.sequence,
@@ -271,6 +276,7 @@ mod tests {
             max_jpeg_bytes: 512 * 1024,
             robot_idle: Duration::ZERO,
             max_age: Duration::ZERO,
+            max_horizon: Duration::ZERO,
         }
     }
 
@@ -398,6 +404,31 @@ mod tests {
             nanos: deadline.timestamp_subsec_nanos() as i32,
         });
         let request = Request::new(tokio_stream::iter([observation]));
+        let mut outbound = client.control(request).await.unwrap().into_inner();
+        assert!(outbound.next().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn far_deadline_stream_is_silent() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(listener);
+        let app = App::new(
+            Config {
+                max_horizon: Duration::from_millis(250),
+                ..test_config()
+            },
+            Arc::new(HoldPolicy::default()),
+        );
+        let serving = app.clone();
+        tokio::spawn(async move {
+            serve_grpc(addr, serving, std::future::pending(), None)
+                .await
+                .unwrap();
+        });
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        let mut client = client(addr).await;
+        let request = Request::new(tokio_stream::iter([proto_observation("arm-01", 4, false)]));
         let mut outbound = client.control(request).await.unwrap().into_inner();
         assert!(outbound.next().await.is_none());
     }

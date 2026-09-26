@@ -68,6 +68,9 @@ struct Cli {
     /// Drop a beat older than this many milliseconds. 0 never ages out.
     #[arg(long, default_value_t = 100)]
     max_age_ms: u64,
+    /// Drop a beat whose deadline is farther than this many milliseconds. 0 never caps.
+    #[arg(long, default_value_t = 250)]
+    max_horizon_ms: u64,
     /// `hold` copies joints. `http` calls a loopback or unix VLA sidecar.
     #[arg(long, value_enum, default_value_t = PolicyKind::Hold)]
     policy: PolicyKind,
@@ -148,6 +151,7 @@ async fn main() -> Result<()> {
         max_jpeg_bytes: cli.max_jpeg_bytes,
         robot_idle: Duration::from_millis(cli.robot_idle_ms),
         max_age: Duration::from_millis(cli.max_age_ms),
+        max_horizon: Duration::from_millis(cli.max_horizon_ms),
     };
     let policy: Arc<dyn Policy> = match cli.policy {
         PolicyKind::Hold => Arc::new(HoldPolicy::default()),
@@ -220,6 +224,7 @@ async fn main() -> Result<()> {
         radio_budget_ms = cli.radio_budget_ms,
         max_batch = cli.max_batch,
         max_age_ms = cli.max_age_ms,
+        max_horizon_ms = cli.max_horizon_ms,
         admit_p99_ms = cli.admit_p99_ms,
         policy = ?cli.policy,
         node_id = %cli.node_id,

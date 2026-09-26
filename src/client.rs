@@ -249,6 +249,7 @@ mod tests {
             max_jpeg_bytes: 512 * 1024,
             robot_idle: Duration::ZERO,
             max_age: Duration::ZERO,
+            max_horizon: Duration::ZERO,
         }
     }
 

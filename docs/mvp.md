@@ -16,7 +16,9 @@ camera frames, joints, or actions.
   A `captured_at` in the future is the same drop (clock skew cannot look
   on-time). `--max-age-ms` (default 100; 0 never) drops a beat whose cameras
   are older than that, so a replayed frame with a fresh deadline cannot
-  look on-time. A chunk past `valid_until` is not delivered. Oversized camera frames
+  look on-time. `--max-horizon-ms` (default 250; 0 never) drops a beat whose
+  `deadline_at` is farther than that, so a chunk cannot stay valid for an
+  hour on a 10 ms loop. A chunk past `valid_until` is not delivered. Oversized camera frames
   are rejected before they enter the batch.
 - Speak a documented protocol (proto + HTTP + gRPC `Control` stream), not chat completions.
   A robot can keep one `Control` stream open; late beats are silence, not a

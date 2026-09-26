@@ -34,7 +34,9 @@ A future control plane is not in the observation or action path.
   whose `captured_at` is in the future is dropped the same way, so a skewed
   clock cannot look on-time. A beat older than `--max-age-ms` (default 100;
   0 never) is dropped the same way, so old cameras cannot ride a fresh
-  deadline. A chunk whose `valid_until` has passed is also dropped on the way out; the robot
+  deadline. A `deadline_at` farther than `--max-horizon-ms` (default 250;
+  0 never) is dropped the same way, so a chunk cannot stay valid far beyond
+  the control loop. A chunk whose `valid_until` has passed is also dropped on the way out; the robot
   client treats that as System 1. A full `--queue-depth` is the same
   fail-closed path (204 / stream silence), not a 503 that invites retry.
   Waiting slots are per robot, so one arm cannot occupy the whole GPU queue.
