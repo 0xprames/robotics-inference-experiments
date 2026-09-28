@@ -40,14 +40,16 @@ A future control plane is not in the observation or action path.
   client treats that as System 1. A full `--queue-depth` is the same
   fail-closed path (204 / stream silence), not a 503 that invites retry.
   Waiting slots are per robot, so one arm cannot occupy the whole GPU queue.
-  The fleet batch window itself closes at the earliest deadline so waiting
-  for more robots cannot make the first one late. `--radio-budget-ms`
-  (default 0) is subtracted from that deadline so the last hop still has
+  The fleet batch window itself closes at the earliest need so waiting
+  for more robots cannot make the first one late. Need is `deadline_at`,
+  or `captured_at` plus `last_interval_ms` when set, whichever is sooner.
+  `--radio-budget-ms`
+  (default 0) is subtracted from that need so the last hop still has
   time after infer; the node does not measure the radio. A chunk that would
   expire on that hop is dropped the same as a stale `valid_until`. Steps that
   would play past that leftover are stripped; if none remain, the chunk is
   dropped. When more robots
-  wait than `--max-batch`, the tightest deadline is inferred first so a slack
+  wait than `--max-batch`, the soonest need is inferred first so a slack
   arm cannot delay a tight loop. A `sequence` that does
   not increase for an admitted robot is dropped the same way. A jump
   larger than `--max-sequence-jump` (default 8; 0 never) is dropped the

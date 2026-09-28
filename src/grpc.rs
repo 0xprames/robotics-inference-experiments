@@ -151,6 +151,7 @@ fn observation_from_proto(value: pb::Observation) -> Result<Observation, Status>
         sequence: value.sequence,
         captured_at: timestamp_to_utc(value.captured_at)?,
         deadline_at: timestamp_to_utc(value.deadline_at)?,
+        last_interval_ms: value.last_interval_ms,
         cameras: value.cameras.into_iter().map(camera_from_proto).collect(),
         proprioception: value
             .proprioception
@@ -211,6 +212,7 @@ pub(crate) fn observation_to_proto(value: &Observation) -> pb::Observation {
         sequence: value.sequence,
         captured_at: Some(utc_to_timestamp(value.captured_at)),
         deadline_at: Some(utc_to_timestamp(value.deadline_at)),
+        last_interval_ms: value.last_interval_ms,
         cameras: value
             .cameras
             .iter()
@@ -305,6 +307,7 @@ mod tests {
                 seconds: deadline.timestamp(),
                 nanos: deadline.timestamp_subsec_nanos() as i32,
             }),
+            last_interval_ms: 0,
             cameras: Vec::new(),
             proprioception: Some(Proprioception {
                 joint_positions: vec![0.2],

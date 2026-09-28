@@ -797,6 +797,70 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn short_interval_is_inferred_before_a_slack_deadline() {
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let hold = Arc::new(tokio::sync::Mutex::new(()));
+        let order = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let guard = hold.lock().await;
+        let app_state = App::new(
+            Config {
+                max_batch: 1,
+                queue_depth: 4,
+                batch_window: Duration::from_millis(1),
+                warmup_robots: 8,
+                ..test_config()
+            },
+            Arc::new(crate::policy::RecordPolicy {
+                entered: Arc::clone(&entered),
+                hold: Arc::clone(&hold),
+                order: Arc::clone(&order),
+            }),
+        );
+        let app = router_from_app(app_state);
+
+        let first = tokio::spawn({
+            let app = app.clone();
+            async move { post_act_on(app, on_time_observation("arm-hold", 1)).await }
+        });
+        entered.notified().await;
+
+        let slack = tokio::spawn({
+            let app = app.clone();
+            async move {
+                post_act_on(
+                    app,
+                    observation_due_in("arm-slack", 1, ChronoDuration::seconds(2)),
+                )
+                .await
+            }
+        });
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        let mut need = observation_due_in("arm-need", 1, ChronoDuration::seconds(2));
+        need["last_interval_ms"] = json!(20);
+        let tight = tokio::spawn({
+            let app = app.clone();
+            async move { post_act_on(app, need).await }
+        });
+        tokio::time::sleep(Duration::from_millis(15)).await;
+        drop(guard);
+
+        let (first_status, _) = first.await.unwrap();
+        let (tight_status, _) = tight.await.unwrap();
+        let (slack_status, _) = slack.await.unwrap();
+        assert_eq!(first_status, StatusCode::OK);
+        assert_eq!(tight_status, StatusCode::OK);
+        assert_eq!(slack_status, StatusCode::OK);
+        assert_eq!(
+            *order.lock().unwrap(),
+            vec![
+                "arm-hold".to_string(),
+                "arm-need".to_string(),
+                "arm-slack".to_string()
+            ]
+        );
+    }
+
+    #[tokio::test]
     async fn second_robot_denied_until_p99_holds() {
         let slow = HoldPolicy {
             delay: Duration::from_millis(30),

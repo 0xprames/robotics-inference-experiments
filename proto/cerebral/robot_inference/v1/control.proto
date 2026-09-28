@@ -21,6 +21,8 @@ message Observation {
   google.protobuf.Timestamp deadline_at = 4;
   repeated CameraFrame cameras = 5;
   Proprioception proprioception = 6;
+  // Previous execution interval. Zero means schedule by deadline_at only.
+  uint32 last_interval_ms = 7;
 }
 
 message CameraFrame {

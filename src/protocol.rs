@@ -12,6 +12,8 @@ pub struct Observation {
     pub captured_at: DateTime<Utc>,
     pub deadline_at: DateTime<Utc>,
     #[serde(default)]
+    pub last_interval_ms: u32,
+    #[serde(default)]
     pub cameras: Vec<CameraFrame>,
     #[serde(default)]
     pub proprioception: Proprioception,
@@ -144,11 +146,25 @@ pub fn check_chunk(
     Ok(())
 }
 
+/// When the arm next needs a chunk. Zero `last_interval_ms` is `deadline_at`.
+pub fn need_by(observation: &Observation) -> DateTime<Utc> {
+    if observation.last_interval_ms == 0 {
+        return observation.deadline_at;
+    }
+    let from_interval = observation
+        .captured_at
+        .checked_add_signed(chrono::Duration::milliseconds(i64::from(
+            observation.last_interval_ms,
+        )))
+        .unwrap_or(observation.deadline_at);
+    from_interval.min(observation.deadline_at)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         ActionChunk, ActionStep, CameraFrame, FrameError, JointError, Observation, Proprioception,
-        check_chunk, check_frames, check_joints,
+        check_chunk, check_frames, check_joints, need_by,
     };
     use chrono::Utc;
 
@@ -159,6 +175,7 @@ mod tests {
             sequence: 1,
             captured_at: now,
             deadline_at: now + chrono::Duration::seconds(1),
+            last_interval_ms: 0,
             cameras,
             proprioception: Proprioception::default(),
         }
@@ -244,5 +261,28 @@ mod tests {
             }],
         };
         assert_eq!(check_chunk(&chunk, 32, 16), Err(JointError::NonFinite));
+    }
+
+    #[test]
+    fn zero_interval_is_the_deadline() {
+        let observation = observation_with(Vec::new());
+        assert_eq!(need_by(&observation), observation.deadline_at);
+    }
+
+    #[test]
+    fn interval_pulls_need_before_the_deadline() {
+        let mut observation = observation_with(Vec::new());
+        observation.last_interval_ms = 20;
+        assert_eq!(
+            need_by(&observation),
+            observation.captured_at + chrono::Duration::milliseconds(20)
+        );
+    }
+
+    #[test]
+    fn interval_cannot_outlive_the_deadline() {
+        let mut observation = observation_with(Vec::new());
+        observation.last_interval_ms = 5_000;
+        assert_eq!(need_by(&observation), observation.deadline_at);
     }
 }

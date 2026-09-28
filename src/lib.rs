@@ -26,7 +26,7 @@ pub use groot::{GrootBackend, chunk_from_groot, observation_to_groot, parse_groo
 pub use grpc::serve_grpc;
 pub use openpi::{OpenPiBackend, chunk_from_openpi, observation_to_openpi, parse_openpi_backend};
 pub use policy::{HoldPolicy, Policy, hold_chunk, is_late, is_stale};
-pub use protocol::{ActionChunk, Observation, check_frames, check_joints};
+pub use protocol::{ActionChunk, Observation, check_frames, check_joints, need_by};
 pub use report::{NodeReport, ReportTls, parse_site_bind, parse_site_http_url, spawn_reporter};
 pub use ros2::{JointTrajectory, Ros2Beat, chunk_to_joint_trajectory, observation_from_ros2};
 pub use runtime::{HttpPolicy, parse_loopback_http_url, parse_sidecar_target};

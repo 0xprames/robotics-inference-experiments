@@ -36,10 +36,12 @@ camera frames, joints, or actions.
 ## Milestone 2: fleet on one GPU
 
 - Time-synced batching across N robots on a controlled LAN. The batch
-  window closes at the earliest `deadline_at` so a tight loop is not held
-  open for a robot that can wait. `--radio-budget-ms` (default 0 on LAN)
-  is reserved on that deadline so wait, infer, and delivery cannot spend the last hop.
-  When more robots wait than `--max-batch`, the tightest deadline is inferred
+  window closes at the earliest need so a tight loop is not held open for
+  a robot that can wait. Need is `deadline_at`, or `captured_at` plus
+  `last_interval_ms` when that interval is set, whichever is sooner.
+  `--radio-budget-ms` (default 0 on LAN)
+  is reserved on that need so wait, infer, and delivery cannot spend the last hop.
+  When more robots wait than `--max-batch`, the soonest need is inferred
   first.
 - p50 / p99 instrumentation without logging observations.
 - Second robot on the same GPU only after p99 holds.
@@ -60,9 +62,9 @@ camera frames, joints, or actions.
   frames are not plaintext on the cell LAN.
 
 The HTTP node now waits `--batch-window-ms` (default 8 ms) to form a batch,
-or until the earliest `deadline_at` minus `--radio-budget-ms`, coalesces to one observation per robot,
+or until the earliest need minus `--radio-budget-ms`, coalesces to one observation per robot,
 and runs `Policy::infer_batch`. Extra waiters past `--max-batch` stay queued
-and are taken earliest-deadline-first.
+and are taken earliest-need-first.
 `GET /metrics` is the p50/p99 surface. Default `--warmup-robots 1` admits the
 first robot immediately; further robots get 503 until chunk p99 is under
 `--admit-p99-ms`. An admitted robot that stops sending observations is

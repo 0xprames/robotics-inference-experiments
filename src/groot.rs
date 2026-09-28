@@ -116,6 +116,7 @@ mod tests {
             sequence: 7,
             captured_at: now,
             deadline_at: now + chrono::Duration::milliseconds(80),
+            last_interval_ms: 0,
             cameras: vec![CameraFrame {
                 camera_id: String::new(),
                 jpeg_base64: "qq==".into(),

@@ -247,6 +247,7 @@ mod tests {
             sequence: 7,
             captured_at: now,
             deadline_at: deadline,
+            last_interval_ms: 0,
             cameras: Vec::new(),
             proprioception: Proprioception {
                 joint_positions: vec![1.0, 2.0],

@@ -99,6 +99,7 @@ pub fn observation_from_ros2(
         sequence: beat.sequence,
         captured_at,
         deadline_at,
+        last_interval_ms: 0,
         cameras,
         proprioception: Proprioception {
             joint_positions: beat.joint_state.position.clone(),

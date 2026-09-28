@@ -9,7 +9,7 @@ use tracing::info;
 use crate::config::Config;
 use crate::metrics::Metrics;
 use crate::policy::{Policy, fail_closed, trim_chunk};
-use crate::protocol::{ActionChunk, Observation};
+use crate::protocol::{ActionChunk, Observation, need_by};
 
 pub enum ActOutcome {
     Chunk(ActionChunk),
@@ -176,7 +176,7 @@ fn window_close(
         .values()
         .map(|pending| {
             now + wait_for_deadline(
-                pending.observation.deadline_at,
+                need_by(&pending.observation),
                 utc,
                 batch_window,
                 radio_budget,
@@ -189,9 +189,9 @@ fn window_close(
 fn take_batch(queue: &mut Queue, max_batch: usize) -> Vec<Pending> {
     let mut all: Vec<Pending> = queue.items.drain().map(|(_, pending)| pending).collect();
     all.sort_by(|a, b| {
-        a.observation
-            .deadline_at
-            .cmp(&b.observation.deadline_at)
+        need_by(&a.observation)
+            .cmp(&need_by(&b.observation))
+            .then_with(|| a.observation.deadline_at.cmp(&b.observation.deadline_at))
             .then_with(|| a.received_at.cmp(&b.received_at))
     });
     if all.len() <= max_batch {
@@ -337,7 +337,7 @@ mod tests {
     use std::time::{Duration, Instant};
     use tokio::sync::oneshot;
 
-    use crate::protocol::{Observation, Proprioception};
+    use crate::protocol::{Observation, Proprioception, need_by};
 
     fn pending(
         robot_id: &str,
@@ -351,6 +351,7 @@ mod tests {
                 sequence: 1,
                 captured_at: deadline_at,
                 deadline_at,
+                last_interval_ms: 0,
                 cameras: Vec::new(),
                 proprioception: Proprioception::default(),
             },
@@ -457,6 +458,95 @@ mod tests {
             .collect();
         assert_eq!(ids, ["tight", "later"]);
         assert_eq!(queue.items.len(), 1);
+        assert!(queue.items.contains_key("slack"));
+    }
+
+    #[test]
+    fn window_closes_on_the_execution_interval() {
+        let now = Utc::now();
+        let observation = Observation {
+            robot_id: "arm-01".into(),
+            sequence: 1,
+            captured_at: now,
+            deadline_at: now + chrono::Duration::milliseconds(200),
+            last_interval_ms: 20,
+            cameras: Vec::new(),
+            proprioception: Proprioception::default(),
+        };
+        assert_eq!(
+            wait_for_deadline(
+                need_by(&observation),
+                now,
+                Duration::from_millis(80),
+                Duration::ZERO
+            ),
+            Duration::from_millis(20)
+        );
+    }
+
+    #[test]
+    fn take_batch_picks_the_soonest_need() {
+        let t0 = Instant::now();
+        let now = Utc::now();
+        let captured = now;
+        let far = now + chrono::Duration::milliseconds(200);
+        let mut queue = Queue {
+            items: HashMap::new(),
+        };
+        queue.items.insert(
+            "slack".into(),
+            Pending {
+                observation: Observation {
+                    robot_id: "slack".into(),
+                    sequence: 1,
+                    captured_at: captured,
+                    deadline_at: far,
+                    last_interval_ms: 0,
+                    cameras: Vec::new(),
+                    proprioception: Proprioception::default(),
+                },
+                received_at: t0,
+                respond: oneshot::channel().0,
+            },
+        );
+        queue.items.insert(
+            "later".into(),
+            Pending {
+                observation: Observation {
+                    robot_id: "later".into(),
+                    sequence: 1,
+                    captured_at: captured,
+                    deadline_at: now + chrono::Duration::milliseconds(80),
+                    last_interval_ms: 0,
+                    cameras: Vec::new(),
+                    proprioception: Proprioception::default(),
+                },
+                received_at: t0 + Duration::from_millis(5),
+                respond: oneshot::channel().0,
+            },
+        );
+        queue.items.insert(
+            "need".into(),
+            Pending {
+                observation: Observation {
+                    robot_id: "need".into(),
+                    sequence: 1,
+                    captured_at: captured,
+                    deadline_at: far,
+                    last_interval_ms: 20,
+                    cameras: Vec::new(),
+                    proprioception: Proprioception::default(),
+                },
+                received_at: t0 + Duration::from_millis(10),
+                respond: oneshot::channel().0,
+            },
+        );
+        let batch = take_batch(&mut queue, 2);
+        let ids: Vec<&str> = batch
+            .iter()
+            .map(|pending| pending.observation.robot_id.as_str())
+            .collect();
+        assert_eq!(ids, ["need", "later"]);
         assert!(queue.items.contains_key("slack"));
     }
 }

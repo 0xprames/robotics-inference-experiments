@@ -17,9 +17,11 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 
 
-def observation(robot_id: str, sequence: int, deadline_ms: int) -> dict:
+def observation(
+    robot_id: str, sequence: int, deadline_ms: int, last_interval_ms: int = 0
+) -> dict:
     now = datetime.now(timezone.utc)
-    return {
+    payload = {
         "robot_id": robot_id,
         "sequence": sequence,
         "captured_at": (now - timedelta(milliseconds=5))
@@ -35,6 +37,9 @@ def observation(robot_id: str, sequence: int, deadline_ms: int) -> dict:
             "end_effector_pose": [],
         },
     }
+    if last_interval_ms:
+        payload["last_interval_ms"] = last_interval_ms
+    return payload
 
 
 def site_ssl(ca: str | None, cert: str | None, key: str | None) -> ssl.SSLContext | None:
@@ -52,7 +57,7 @@ def site_ssl(ca: str | None, cert: str | None, key: str | None) -> ssl.SSLContex
 
 def followthrough(
     url: str, payload: dict, timeout: float, context: ssl.SSLContext | None
-) -> str:
+) -> tuple[str, int]:
     request = urllib.request.Request(
         url,
         data=json.dumps(payload).encode(),
@@ -67,12 +72,18 @@ def followthrough(
                 if valid:
                     until = datetime.fromisoformat(str(valid).replace("Z", "+00:00"))
                     if until <= datetime.now(timezone.utc):
-                        return "SYSTEM1"
+                        return "SYSTEM1", 0
                 joints = chunk["steps"][0]["joint_positions"]
-                return f"CHUNK seq={chunk['in_response_to_sequence']} joints={joints}"
-            return "SYSTEM1"
+                interval = sum(
+                    int(step.get("duration_ms") or 0) for step in chunk.get("steps") or []
+                )
+                return (
+                    f"CHUNK seq={chunk['in_response_to_sequence']} joints={joints}",
+                    interval,
+                )
+            return "SYSTEM1", 0
     except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, OSError, ssl.SSLError):
-        return "SYSTEM1"
+        return "SYSTEM1", 0
 
 
 def closed_port_url() -> str:
@@ -104,13 +115,14 @@ def main() -> None:
     context = site_ssl(args.tls_ca, args.tls_cert, args.tls_key)
     url = args.url
     period = 1.0 / args.hz if args.hz > 0 else 0.1
+    last_interval_ms = 0
     for sequence in range(1, args.beats + 1):
         if args.pull_cable and sequence == args.pull_cable:
             url = closed_port_url()
             print("cable pulled")
-        line = followthrough(
+        line, last_interval_ms = followthrough(
             url,
-            observation(args.robot_id, sequence, args.deadline_ms),
+            observation(args.robot_id, sequence, args.deadline_ms, last_interval_ms),
             args.timeout,
             context,
         )
