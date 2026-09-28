@@ -18,7 +18,7 @@ use crate::app::App;
 use crate::batcher::{ActOutcome, SubmitError};
 use crate::config::Config;
 use crate::policy::{HoldPolicy, Policy, fail_closed};
-use crate::protocol::{FrameError, Observation, check_frames};
+use crate::protocol::{FrameError, JointError, Observation, check_frames, check_joints};
 use crate::report::ReportTls;
 use crate::ros2::{Ros2Beat, Ros2Error, chunk_to_joint_trajectory, observation_from_ros2};
 use crate::tls::serve_http_tls;
@@ -169,6 +169,14 @@ async fn handle_act(app: &App, observation: Observation) -> ActResult {
         return ActResult::Error(StatusCode::BAD_REQUEST, message);
     }
 
+    if let Err(error) = check_joints(&observation, app.config.max_joints()) {
+        let message = match error {
+            JointError::TooMany => "too many joints",
+            JointError::NonFinite => "non-finite joints",
+        };
+        return ActResult::Error(StatusCode::BAD_REQUEST, message);
+    }
+
     if app.admission.check(&observation.robot_id) == Decision::Deny {
         info!(
             robot_id = %observation.robot_id,
@@ -294,6 +302,8 @@ mod tests {
             robot_idle: Duration::ZERO,
             max_age: Duration::ZERO,
             max_horizon: Duration::ZERO,
+            max_joints: 32,
+            max_steps: 16,
         }
     }
 
@@ -1041,6 +1051,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn long_chunk_is_capped_to_max_steps() {
+        let app = router_with_policy(
+            Config {
+                batch_window: Duration::from_millis(1),
+                warmup_robots: 8,
+                max_steps: 2,
+                ..test_config()
+            },
+            Arc::new(crate::policy::LongChunkPolicy {
+                steps: 8,
+                duration_ms: 5,
+            }),
+        );
+        let (status, body) = post_act_on(app, on_time_observation("arm-01", 1)).await;
+        assert_eq!(status, StatusCode::OK);
+        let chunk: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(chunk["steps"].as_array().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
     async fn http_sidecar_feeds_chunks() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -1191,5 +1221,47 @@ mod tests {
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert!(String::from_utf8_lossy(&body).contains("jpeg too large"));
         assert!(!String::from_utf8_lossy(&body).contains("AAAA"));
+    }
+
+    #[tokio::test]
+    async fn too_many_joints_are_rejected() {
+        let mut payload = on_time_observation("arm-01", 1);
+        payload["proprioception"]["joint_positions"] = json!([0.1, 9.87, 0.3]);
+        let app = router(Config {
+            max_joints: 2,
+            ..test_config()
+        });
+        let (status, body) = post_act_on(app, payload).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(String::from_utf8_lossy(&body).contains("too many joints"));
+        assert!(!String::from_utf8_lossy(&body).contains("9.87"));
+    }
+
+    #[tokio::test]
+    async fn non_finite_sidecar_chunk_is_dropped() {
+        struct InfPolicy;
+
+        #[async_trait::async_trait]
+        impl crate::policy::Policy for InfPolicy {
+            async fn infer_batch(
+                &self,
+                observations: &[crate::protocol::Observation],
+                _timeout: Duration,
+            ) -> Vec<crate::protocol::ActionChunk> {
+                observations
+                    .iter()
+                    .map(|observation| {
+                        let mut chunk = crate::policy::hold_chunk(observation);
+                        chunk.steps[0].joint_positions = vec![f32::INFINITY];
+                        chunk
+                    })
+                    .collect()
+            }
+        }
+
+        let app = router_with_policy(test_config(), Arc::new(InfPolicy));
+        let (status, body) = post_act_on(app, on_time_observation("arm-01", 1)).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert!(body.is_empty());
     }
 }

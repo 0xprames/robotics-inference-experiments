@@ -76,6 +76,12 @@ pub enum FrameError {
     JpegInvalid,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JointError {
+    TooMany,
+    NonFinite,
+}
+
 /// Reject a flood of cameras or a JPEG that would blow the batch window.
 pub fn check_frames(
     observation: &Observation,
@@ -106,9 +112,44 @@ pub fn check_frames(
     Ok(())
 }
 
+fn check_vec(values: &[f32], max_joints: usize) -> Result<(), JointError> {
+    if values.len() > max_joints {
+        return Err(JointError::TooMany);
+    }
+    if values.iter().any(|value| !value.is_finite()) {
+        return Err(JointError::NonFinite);
+    }
+    Ok(())
+}
+
+/// Reject a flood of joints or a NaN/Inf that would command the servo.
+pub fn check_joints(observation: &Observation, max_joints: usize) -> Result<(), JointError> {
+    check_vec(&observation.proprioception.joint_positions, max_joints)?;
+    check_vec(&observation.proprioception.joint_velocities, max_joints)?;
+    check_vec(&observation.proprioception.end_effector_pose, max_joints)
+}
+
+/// Drop a sidecar chunk that is too long, too wide, or not a real number.
+pub fn check_chunk(
+    chunk: &ActionChunk,
+    max_joints: usize,
+    max_steps: usize,
+) -> Result<(), JointError> {
+    if chunk.steps.len() > max_steps {
+        return Err(JointError::TooMany);
+    }
+    for step in &chunk.steps {
+        check_vec(&step.joint_positions, max_joints)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{CameraFrame, FrameError, Observation, Proprioception, check_frames};
+    use super::{
+        ActionChunk, ActionStep, CameraFrame, FrameError, JointError, Observation, Proprioception,
+        check_chunk, check_frames, check_joints,
+    };
     use chrono::Utc;
 
     fn observation_with(cameras: Vec<CameraFrame>) -> Observation {
@@ -168,5 +209,40 @@ mod tests {
             check_frames(&observation_with(cameras), 8, 1024),
             Err(FrameError::JpegInvalid)
         );
+    }
+
+    #[test]
+    fn empty_joints_are_ok() {
+        assert!(check_joints(&observation_with(Vec::new()), 32).is_ok());
+    }
+
+    #[test]
+    fn too_many_joints_are_rejected() {
+        let mut observation = observation_with(Vec::new());
+        observation.proprioception.joint_positions = vec![0.1, 0.2, 0.3];
+        assert_eq!(check_joints(&observation, 2), Err(JointError::TooMany));
+    }
+
+    #[test]
+    fn non_finite_joints_are_rejected() {
+        let mut observation = observation_with(Vec::new());
+        observation.proprioception.joint_positions = vec![1.0, f32::NAN];
+        assert_eq!(check_joints(&observation, 32), Err(JointError::NonFinite));
+        observation.proprioception.joint_positions = vec![f32::INFINITY];
+        assert_eq!(check_joints(&observation, 32), Err(JointError::NonFinite));
+    }
+
+    #[test]
+    fn non_finite_chunk_is_rejected() {
+        let chunk = ActionChunk {
+            robot_id: "arm-01".into(),
+            in_response_to_sequence: 1,
+            valid_until: Utc::now(),
+            steps: vec![ActionStep {
+                joint_positions: vec![f32::NAN],
+                duration_ms: 50,
+            }],
+        };
+        assert_eq!(check_chunk(&chunk, 32, 16), Err(JointError::NonFinite));
     }
 }

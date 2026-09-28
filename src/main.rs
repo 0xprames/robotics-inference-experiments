@@ -71,6 +71,12 @@ struct Cli {
     /// Drop a beat whose deadline is farther than this many milliseconds. 0 never caps.
     #[arg(long, default_value_t = 250)]
     max_horizon_ms: u64,
+    /// Joints allowed on one observation or action step.
+    #[arg(long, default_value_t = 32)]
+    max_joints: usize,
+    /// Action steps allowed on one returned chunk.
+    #[arg(long, default_value_t = 16)]
+    max_steps: usize,
     /// `hold` copies joints. `http` calls a loopback or unix VLA sidecar.
     #[arg(long, value_enum, default_value_t = PolicyKind::Hold)]
     policy: PolicyKind,
@@ -152,6 +158,8 @@ async fn main() -> Result<()> {
         robot_idle: Duration::from_millis(cli.robot_idle_ms),
         max_age: Duration::from_millis(cli.max_age_ms),
         max_horizon: Duration::from_millis(cli.max_horizon_ms),
+        max_joints: cli.max_joints,
+        max_steps: cli.max_steps,
     };
     let policy: Arc<dyn Policy> = match cli.policy {
         PolicyKind::Hold => Arc::new(HoldPolicy::default()),

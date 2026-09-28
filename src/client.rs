@@ -250,6 +250,8 @@ mod tests {
             robot_idle: Duration::ZERO,
             max_age: Duration::ZERO,
             max_horizon: Duration::ZERO,
+            max_joints: 32,
+            max_steps: 16,
         }
     }
 

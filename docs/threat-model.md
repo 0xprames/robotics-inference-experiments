@@ -52,6 +52,9 @@ A future control plane is not in the observation or action path.
   not increase for an admitted robot is dropped the same way.
 - Camera counts and JPEG sizes are capped (`--max-cameras`, `--max-jpeg-bytes`)
   so one robot cannot blow the fleet batch. Rejected frames are not logged.
+  Joint counts (`--max-joints`) and action-step counts (`--max-steps`) are
+  the same bound on proprioception and sidecar chunks. NaN/Inf joints are
+  dropped, never commanded.
   `POST /v1/ros2` maps ROS2 JointState / CompressedImage onto the same path
   and rejects an image URL; it is not a fetch from a hosted camera.
 - Missing a deadline is unavailability of System 2, not a retry to a hosted model.

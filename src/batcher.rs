@@ -135,6 +135,8 @@ async fn run(shared: Arc<Shared>, config: Config, policy: Arc<dyn Policy>, metri
             config.radio_budget,
             config.max_age,
             config.max_horizon,
+            config.max_joints(),
+            config.max_steps(),
         )
         .await;
     }
@@ -212,6 +214,8 @@ async fn dispatch(
     radio_budget: std::time::Duration,
     max_age: std::time::Duration,
     max_horizon: std::time::Duration,
+    max_joints: usize,
+    max_steps: usize,
 ) {
     let coalesced = coalesce(batch, metrics);
     let now = Utc::now();
@@ -246,14 +250,14 @@ async fn dispatch(
 
     let mut by_robot: HashMap<String, ActionChunk> = chunks
         .into_iter()
-        .filter_map(|chunk| trim_chunk(chunk, now, radio_budget))
+        .filter_map(|chunk| trim_chunk(chunk, now, radio_budget, max_joints, max_steps))
         .map(|chunk| (chunk.robot_id.clone(), chunk))
         .collect();
     let mut served = 0_usize;
     for pending in ready {
         match by_robot.remove(&pending.observation.robot_id) {
             Some(chunk) if !fail_closed(&pending.observation, Utc::now(), max_age, max_horizon) => {
-                match trim_chunk(chunk, Utc::now(), radio_budget) {
+                match trim_chunk(chunk, Utc::now(), radio_budget, max_joints, max_steps) {
                     Some(chunk) => {
                         served += 1;
                         let latency = pending.received_at.elapsed();

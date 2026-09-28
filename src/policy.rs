@@ -3,7 +3,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 
-use crate::protocol::{ActionChunk, ActionStep, Observation};
+use crate::protocol::{ActionChunk, ActionStep, Observation, check_chunk};
 
 /// Late if the deadline has passed, or `captured_at` is in the future (clock skew).
 pub fn is_late(observation: &Observation, now: DateTime<Utc>) -> bool {
@@ -61,6 +61,8 @@ pub fn trim_chunk(
     mut chunk: ActionChunk,
     now: DateTime<Utc>,
     radio: Duration,
+    max_joints: usize,
+    max_steps: usize,
 ) -> Option<ActionChunk> {
     if is_stale_after_hop(&chunk, now, radio) {
         return None;
@@ -80,11 +82,15 @@ pub fn trim_chunk(
         }
         used = used.saturating_add(step_dur);
         keep.push(step);
+        if keep.len() == max_steps {
+            break;
+        }
     }
     if keep.is_empty() {
         return None;
     }
     chunk.steps = keep;
+    check_chunk(&chunk, max_joints, max_steps).ok()?;
     Some(chunk)
 }
 
@@ -385,7 +391,7 @@ mod tests {
                 duration_ms: 50,
             },
         ];
-        let trimmed = super::trim_chunk(chunk, now, std::time::Duration::ZERO).unwrap();
+        let trimmed = super::trim_chunk(chunk, now, std::time::Duration::ZERO, 32, 16).unwrap();
         assert_eq!(trimmed.steps.len(), 1);
         assert_eq!(trimmed.steps[0].joint_positions, vec![1.0]);
     }
@@ -396,7 +402,32 @@ mod tests {
         let mut chunk = hold_chunk(&observation(false));
         chunk.valid_until = now + Duration::milliseconds(20);
         chunk.steps[0].duration_ms = 50;
-        assert!(super::trim_chunk(chunk, now, std::time::Duration::ZERO).is_none());
+        assert!(super::trim_chunk(chunk, now, std::time::Duration::ZERO, 32, 16).is_none());
+    }
+
+    #[test]
+    fn trim_caps_step_count() {
+        let now = Utc::now();
+        let mut chunk = hold_chunk(&observation(false));
+        chunk.valid_until = now + Duration::seconds(1);
+        chunk.steps = (0..8)
+            .map(|i| ActionStep {
+                joint_positions: vec![i as f32],
+                duration_ms: 10,
+            })
+            .collect();
+        let trimmed = super::trim_chunk(chunk, now, std::time::Duration::ZERO, 32, 3).unwrap();
+        assert_eq!(trimmed.steps.len(), 3);
+        assert_eq!(trimmed.steps[2].joint_positions, vec![2.0]);
+    }
+
+    #[test]
+    fn trim_drops_non_finite_joints() {
+        let now = Utc::now();
+        let mut chunk = hold_chunk(&observation(false));
+        chunk.valid_until = now + Duration::seconds(1);
+        chunk.steps[0].joint_positions = vec![f32::NAN];
+        assert!(super::trim_chunk(chunk, now, std::time::Duration::ZERO, 32, 16).is_none());
     }
 
     #[test]

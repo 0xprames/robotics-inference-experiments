@@ -29,6 +29,10 @@ pub struct Config {
     pub max_age: Duration,
     /// Drop a beat whose deadline_at is farther than this. Zero never caps the horizon.
     pub max_horizon: Duration,
+    /// Joints allowed on one observation or action step. Extra values are rejected.
+    pub max_joints: usize,
+    /// Action steps allowed on one returned chunk. Extra steps are stripped.
+    pub max_steps: usize,
 }
 
 impl Default for Config {
@@ -47,6 +51,8 @@ impl Default for Config {
             robot_idle: Duration::from_secs(30),
             max_age: Duration::from_millis(100),
             max_horizon: Duration::from_millis(250),
+            max_joints: 32,
+            max_steps: 16,
         }
     }
 }
@@ -62,5 +68,13 @@ impl Config {
 
     pub fn queue_depth(&self) -> usize {
         self.queue_depth.max(1)
+    }
+
+    pub fn max_joints(&self) -> usize {
+        self.max_joints.max(1)
+    }
+
+    pub fn max_steps(&self) -> usize {
+        self.max_steps.max(1)
     }
 }
