@@ -35,6 +35,8 @@ pub struct Config {
     pub max_steps: usize,
     /// Next sequence may advance by at most this. Zero never caps the jump.
     pub max_sequence_jump: u64,
+    /// Bytes allowed in a robot_id. Empty or over-long ids are rejected.
+    pub max_robot_id_bytes: usize,
 }
 
 impl Default for Config {
@@ -56,6 +58,7 @@ impl Default for Config {
             max_joints: 32,
             max_steps: 16,
             max_sequence_jump: 8,
+            max_robot_id_bytes: 64,
         }
     }
 }
@@ -79,5 +82,9 @@ impl Config {
 
     pub fn max_steps(&self) -> usize {
         self.max_steps.max(1)
+    }
+
+    pub fn max_robot_id_bytes(&self) -> usize {
+        self.max_robot_id_bytes.max(1)
     }
 }

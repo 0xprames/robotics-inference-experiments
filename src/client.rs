@@ -253,6 +253,7 @@ mod tests {
             max_joints: 32,
             max_steps: 16,
             max_sequence_jump: 0,
+            max_robot_id_bytes: 64,
         }
     }
 

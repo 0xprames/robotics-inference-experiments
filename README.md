@@ -181,7 +181,9 @@ loads; `/readyz` is **503** until it answers. `--max-cameras` (default 8) and
 error body does not echo JPEG bytes. `--max-joints` (default 32) is the same
 bound on proprioception; extra or NaN/Inf joints are **400** / silence, and
 a sidecar chunk with those joints is dropped. `--max-steps` (default 16)
-strips extra action steps after the deadline trim.
+strips extra action steps after the deadline trim. An empty or whitespace
+`robot_id`, or one longer than `--max-robot-id-bytes` (default 64), is **400**
+/ silence and does not take a GPU slot. The error body does not echo the id.
 
 `examples/robot_loop.py` is the HTTP robot-side contract: a 200 applies the chunk
 if `valid_until` is still in the future; **204, a stale chunk, timeout, or a
@@ -205,7 +207,7 @@ is the ROS2-shaped adapter onto that path, not a second GPU API.
 ## Status
 
 Fake: vendor checkpoints. Real: deadline drop, clock-skew drop, max-age drop, max-horizon drop, chunk trim,
-bounded joints, max-steps cap, sequence-jump cap, execution-interval schedule,
+bounded joints, max-steps cap, sequence-jump cap, execution-interval schedule, bounded robot_id,
 windowed fleet batching (deadline-clamped, radio-budgeted inbound and outbound, earliest-need-first), p50/p99, p99 admission gate, idle robot eviction, monotonic sequence, per-robot queue, queue backpressure, loopback HTTP or
 Unix-socket sidecar, digest-pinned local artifacts, local candidate rollback,
 outbound NodeReport (optional mTLS, fleet mux gauges including admit denials), streaming gRPC Control (persistent session), robot loop

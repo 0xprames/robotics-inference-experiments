@@ -58,7 +58,9 @@ A future control plane is not in the observation or action path.
   so one robot cannot blow the fleet batch. Rejected frames are not logged.
   Joint counts (`--max-joints`) and action-step counts (`--max-steps`) are
   the same bound on proprioception and sidecar chunks. NaN/Inf joints are
-  dropped, never commanded.
+  dropped, never commanded. An empty or over-long `robot_id`
+  (`--max-robot-id-bytes`) is rejected before admission so it cannot occupy
+  a GPU slot; the error does not echo the id.
   `POST /v1/ros2` maps ROS2 JointState / CompressedImage onto the same path
   and rejects an image URL; it is not a fetch from a hosted camera.
 - Missing a deadline is unavailability of System 2, not a retry to a hosted model.

@@ -18,7 +18,9 @@ use crate::app::App;
 use crate::batcher::{ActOutcome, SubmitError};
 use crate::config::Config;
 use crate::policy::{HoldPolicy, Policy, fail_closed};
-use crate::protocol::{FrameError, JointError, Observation, check_frames, check_joints};
+use crate::protocol::{
+    FrameError, JointError, Observation, RobotIdError, check_frames, check_joints, check_robot_id,
+};
 use crate::report::ReportTls;
 use crate::ros2::{Ros2Beat, Ros2Error, chunk_to_joint_trajectory, observation_from_ros2};
 use crate::tls::serve_http_tls;
@@ -138,6 +140,13 @@ enum ActResult {
 }
 
 async fn handle_act(app: &App, observation: Observation) -> ActResult {
+    if let Err(error) = check_robot_id(&observation.robot_id, app.config.max_robot_id_bytes()) {
+        let message = match error {
+            RobotIdError::Empty => "robot_id required",
+            RobotIdError::TooLong => "robot_id too long",
+        };
+        return ActResult::Error(StatusCode::BAD_REQUEST, message);
+    }
     if fail_closed(
         &observation,
         Utc::now(),
@@ -305,6 +314,7 @@ mod tests {
             max_joints: 32,
             max_steps: 16,
             max_sequence_jump: 0,
+            max_robot_id_bytes: 64,
         }
     }
 
@@ -1337,6 +1347,41 @@ mod tests {
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert!(String::from_utf8_lossy(&body).contains("too many joints"));
         assert!(!String::from_utf8_lossy(&body).contains("9.87"));
+    }
+
+    #[tokio::test]
+    async fn empty_robot_id_is_rejected() {
+        let payload = on_time_observation("", 1);
+        let (status, body) = post_act_on(router(test_config()), payload).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(String::from_utf8_lossy(&body).contains("robot_id required"));
+    }
+
+    #[tokio::test]
+    async fn overlong_robot_id_is_rejected() {
+        let payload = on_time_observation("arm-OVERFLOW-99", 1);
+        let app = router(Config {
+            max_robot_id_bytes: 8,
+            ..test_config()
+        });
+        let (status, body) = post_act_on(app, payload).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(String::from_utf8_lossy(&body).contains("robot_id too long"));
+        assert!(!String::from_utf8_lossy(&body).contains("OVERFLOW"));
+    }
+
+    #[tokio::test]
+    async fn empty_robot_id_does_not_take_a_warmup_slot() {
+        let app = router(Config {
+            warmup_robots: 1,
+            min_samples: 1000,
+            batch_window: Duration::from_millis(1),
+            ..test_config()
+        });
+        let (status, _) = post_act_on(app.clone(), on_time_observation("", 1)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let (status, _) = post_act_on(app, on_time_observation("arm-01", 1)).await;
+        assert_eq!(status, StatusCode::OK);
     }
 
     #[tokio::test]

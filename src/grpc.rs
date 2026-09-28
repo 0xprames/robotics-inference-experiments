@@ -14,6 +14,7 @@ use crate::batcher::{ActOutcome, SubmitError};
 use crate::policy::fail_closed;
 use crate::protocol::{
     ActionChunk, ActionStep, CameraFrame, Observation, Proprioception, check_frames, check_joints,
+    check_robot_id,
 };
 
 pub mod pb {
@@ -78,6 +79,9 @@ impl RobotInference for ControlService {
                     Ok(observation) => observation,
                     Err(_) => continue,
                 };
+                if check_robot_id(&observation.robot_id, app.config.max_robot_id_bytes()).is_err() {
+                    continue;
+                }
                 if check_frames(
                     &observation,
                     app.config.max_cameras,
@@ -143,9 +147,6 @@ impl RobotInference for ControlService {
 }
 
 fn observation_from_proto(value: pb::Observation) -> Result<Observation, Status> {
-    if value.robot_id.is_empty() {
-        return Err(Status::invalid_argument("robot_id required"));
-    }
     Ok(Observation {
         robot_id: value.robot_id,
         sequence: value.sequence,
@@ -285,6 +286,7 @@ mod tests {
             max_joints: 32,
             max_steps: 16,
             max_sequence_jump: 0,
+            max_robot_id_bytes: 64,
         }
     }
 
@@ -531,6 +533,44 @@ mod tests {
             end_effector_pose: Vec::new(),
         });
         let request = Request::new(tokio_stream::iter([observation]));
+        let mut outbound = client.control(request).await.unwrap().into_inner();
+        assert!(outbound.next().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn empty_robot_id_stream_is_silent() {
+        let (addr, _) = start_server().await;
+        let mut client = client(addr).await;
+        let request = Request::new(tokio_stream::iter([proto_observation("", 3, false)]));
+        let mut outbound = client.control(request).await.unwrap().into_inner();
+        assert!(outbound.next().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn overlong_robot_id_stream_is_silent() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(listener);
+        let app = App::new(
+            Config {
+                max_robot_id_bytes: 8,
+                ..test_config()
+            },
+            Arc::new(HoldPolicy::default()),
+        );
+        let serving = app.clone();
+        tokio::spawn(async move {
+            serve_grpc(addr, serving, std::future::pending(), None)
+                .await
+                .unwrap();
+        });
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        let mut client = client(addr).await;
+        let request = Request::new(tokio_stream::iter([proto_observation(
+            "arm-OVERFLOW-99",
+            3,
+            false,
+        )]));
         let mut outbound = client.control(request).await.unwrap().into_inner();
         assert!(outbound.next().await.is_none());
     }

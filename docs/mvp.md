@@ -22,7 +22,8 @@ camera frames, joints, or actions.
   that fit before `valid_until` minus radio; an empty prefix is 204. Extra
   steps past `--max-steps` (default 16) are stripped the same way. A chunk past `valid_until` is not delivered. Oversized camera frames
   or joint vectors (`--max-joints`, default 32) are rejected before they
-  enter the batch. NaN/Inf joints, inbound or from the sidecar, are dropped.
+  enter the batch. An empty or over-long `robot_id` (`--max-robot-id-bytes`,
+  default 64) is rejected the same way and does not take a warmup slot. NaN/Inf joints, inbound or from the sidecar, are dropped.
 - Speak a documented protocol (proto + HTTP + gRPC `Control` stream), not chat completions.
   A robot can keep one `Control` stream open; late beats are silence, not a
   new RPC. `POST /v1/ros2` accepts a ROS2-shaped JointState / CompressedImage

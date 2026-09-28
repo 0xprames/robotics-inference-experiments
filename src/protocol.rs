@@ -84,6 +84,12 @@ pub enum JointError {
     NonFinite,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RobotIdError {
+    Empty,
+    TooLong,
+}
+
 /// Reject a flood of cameras or a JPEG that would blow the batch window.
 pub fn check_frames(
     observation: &Observation,
@@ -146,6 +152,17 @@ pub fn check_chunk(
     Ok(())
 }
 
+/// Reject an empty or over-long robot_id so it cannot occupy a GPU slot.
+pub fn check_robot_id(robot_id: &str, max_bytes: usize) -> Result<(), RobotIdError> {
+    if robot_id.trim().is_empty() {
+        return Err(RobotIdError::Empty);
+    }
+    if robot_id.len() > max_bytes {
+        return Err(RobotIdError::TooLong);
+    }
+    Ok(())
+}
+
 /// When the arm next needs a chunk. Zero `last_interval_ms` is `deadline_at`.
 pub fn need_by(observation: &Observation) -> DateTime<Utc> {
     if observation.last_interval_ms == 0 {
@@ -164,7 +181,7 @@ pub fn need_by(observation: &Observation) -> DateTime<Utc> {
 mod tests {
     use super::{
         ActionChunk, ActionStep, CameraFrame, FrameError, JointError, Observation, Proprioception,
-        check_chunk, check_frames, check_joints, need_by,
+        RobotIdError, check_chunk, check_frames, check_joints, check_robot_id, need_by,
     };
     use chrono::Utc;
 
@@ -284,5 +301,21 @@ mod tests {
         let mut observation = observation_with(Vec::new());
         observation.last_interval_ms = 5_000;
         assert_eq!(need_by(&observation), observation.deadline_at);
+    }
+
+    #[test]
+    fn empty_robot_id_is_rejected() {
+        assert_eq!(check_robot_id("", 64), Err(RobotIdError::Empty));
+        assert_eq!(check_robot_id("   ", 64), Err(RobotIdError::Empty));
+        assert!(check_robot_id("arm-01", 64).is_ok());
+    }
+
+    #[test]
+    fn overlong_robot_id_is_rejected() {
+        assert_eq!(
+            check_robot_id("arm-overflow", 8),
+            Err(RobotIdError::TooLong)
+        );
+        assert!(check_robot_id("arm-01", 8).is_ok());
     }
 }

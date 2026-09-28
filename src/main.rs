@@ -80,6 +80,9 @@ struct Cli {
     /// Next sequence may advance by at most this. 0 never caps.
     #[arg(long, default_value_t = 8)]
     max_sequence_jump: u64,
+    /// Bytes allowed in a robot_id. Empty ids are always rejected.
+    #[arg(long, default_value_t = 64)]
+    max_robot_id_bytes: usize,
     /// `hold` copies joints. `http` calls a loopback or unix VLA sidecar.
     #[arg(long, value_enum, default_value_t = PolicyKind::Hold)]
     policy: PolicyKind,
@@ -164,6 +167,7 @@ async fn main() -> Result<()> {
         max_joints: cli.max_joints,
         max_steps: cli.max_steps,
         max_sequence_jump: cli.max_sequence_jump,
+        max_robot_id_bytes: cli.max_robot_id_bytes,
     };
     let policy: Arc<dyn Policy> = match cli.policy {
         PolicyKind::Hold => Arc::new(HoldPolicy::default()),
