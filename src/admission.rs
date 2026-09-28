@@ -8,8 +8,8 @@ use crate::metrics::Metrics;
 /// First `warmup_robots` are admitted freely. After that, a new robot_id is
 /// refused until chunk p99 is at or under the configured budget. A robot that
 /// goes silent for `robot_idle` is forgotten so its slot can be reused.
-/// Sequences on an admitted robot must strictly increase; a rewind is not a
-/// new GPU slot, it is System 1.
+/// Sequences on an admitted robot must strictly increase; a rewind or a jump
+/// larger than `max_sequence_jump` is not a new GPU slot, it is System 1.
 #[derive(Clone, Debug)]
 pub struct Admission {
     inner: Arc<Mutex<Inner>>,
@@ -39,6 +39,13 @@ fn forget_idle(robots: &mut HashMap<String, Slot>, idle: std::time::Duration, no
         return;
     }
     robots.retain(|_, slot| now.saturating_duration_since(slot.last_seen) < idle);
+}
+
+fn jumped_too_far(prev: u64, sequence: u64, max_jump: u64) -> bool {
+    if max_jump == 0 {
+        return false;
+    }
+    sequence - prev > max_jump
 }
 
 fn admit(robots: &mut HashMap<String, Slot>, robot_id: &str, now: Instant) {
@@ -87,7 +94,7 @@ impl Admission {
         }
     }
 
-    /// Record an advancing sequence. False means replay / rewind — System 1.
+    /// Record an advancing sequence. False means replay / rewind / jump — System 1.
     pub fn accept_sequence(&self, robot_id: &str, sequence: u64) -> bool {
         self.accept_sequence_at(robot_id, sequence, Instant::now())
     }
@@ -101,6 +108,7 @@ impl Admission {
         slot.last_seen = now;
         match slot.last_sequence {
             Some(prev) if sequence <= prev => false,
+            Some(prev) if jumped_too_far(prev, sequence, self.config.max_sequence_jump) => false,
             _ => {
                 slot.last_sequence = Some(sequence);
                 true
@@ -224,6 +232,38 @@ mod tests {
         assert!(!admission.accept_sequence_at("arm-01", 2, t0));
         assert!(!admission.accept_sequence_at("arm-01", 1, t0));
         assert!(admission.accept_sequence_at("arm-01", 3, t0));
+    }
+
+    #[test]
+    fn sequence_jump_is_dropped() {
+        let admission = Admission::new(
+            Config {
+                max_sequence_jump: 8,
+                ..config()
+            },
+            Metrics::new(),
+        );
+        let t0 = Instant::now();
+        assert_eq!(admission.check_at("arm-01", t0), Decision::Admit);
+        assert!(admission.accept_sequence_at("arm-01", 2, t0));
+        assert!(!admission.accept_sequence_at("arm-01", 11, t0));
+        assert!(admission.accept_sequence_at("arm-01", 10, t0));
+        assert!(admission.accept_sequence_at("arm-01", 11, t0));
+    }
+
+    #[test]
+    fn zero_jump_never_caps() {
+        let admission = Admission::new(
+            Config {
+                max_sequence_jump: 0,
+                ..config()
+            },
+            Metrics::new(),
+        );
+        let t0 = Instant::now();
+        assert_eq!(admission.check_at("arm-01", t0), Decision::Admit);
+        assert!(admission.accept_sequence_at("arm-01", 2, t0));
+        assert!(admission.accept_sequence_at("arm-01", 10_000, t0));
     }
 
     #[test]

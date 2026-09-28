@@ -282,6 +282,7 @@ mod tests {
             max_horizon: Duration::ZERO,
             max_joints: 32,
             max_steps: 16,
+            max_sequence_jump: 0,
         }
     }
 
@@ -343,6 +344,36 @@ mod tests {
         let chunk = outbound.next().await.unwrap().unwrap();
         assert_eq!(chunk.in_response_to_sequence, 3);
         assert_eq!(chunk.steps[0].joint_positions[0], 0.2);
+        assert!(outbound.next().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn sequence_jump_stream_is_silent() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(listener);
+        let app = App::new(
+            Config {
+                max_sequence_jump: 8,
+                ..test_config()
+            },
+            Arc::new(HoldPolicy::default()),
+        );
+        let serving = app.clone();
+        tokio::spawn(async move {
+            serve_grpc(addr, serving, std::future::pending(), None)
+                .await
+                .unwrap();
+        });
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        let mut client = client(addr).await;
+        let request = Request::new(tokio_stream::iter([
+            proto_observation("arm-01", 2, false),
+            proto_observation("arm-01", 11, false),
+        ]));
+        let mut outbound = client.control(request).await.unwrap().into_inner();
+        let chunk = outbound.next().await.unwrap().unwrap();
+        assert_eq!(chunk.in_response_to_sequence, 2);
         assert!(outbound.next().await.is_none());
     }
 

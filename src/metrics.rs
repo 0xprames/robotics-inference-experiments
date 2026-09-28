@@ -122,7 +122,7 @@ robot_inference_late_drops_total {drops}
 # HELP robot_inference_backpressure_total Observations refused because the GPU queue was full.
 # TYPE robot_inference_backpressure_total counter
 robot_inference_backpressure_total {backpressure}
-# HELP robot_inference_rewound_total Observations dropped because sequence did not increase.
+# HELP robot_inference_rewound_total Observations dropped because sequence did not increase or jumped too far.
 # TYPE robot_inference_rewound_total counter
 robot_inference_rewound_total {rewound}
 # HELP robot_inference_admit_denied_total New robots refused while chunk p99 is over budget.

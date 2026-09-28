@@ -47,7 +47,9 @@ camera frames, joints, or actions.
   forgets) is dropped from the admitted set so a departed arm does not keep
   a GPU slot.
 - Sequence numbers on an admitted robot must strictly increase. A replay
-  or rewind is 204 / Control silence (System 1), not a second chunk.
+  or rewind is 204 / Control silence (System 1), not a second chunk. A jump
+  larger than `--max-sequence-jump` (default 8; 0 never) is the same drop,
+  so a wrapped or garbage counter cannot lock the slot.
 - A full `--queue-depth` fails closed (HTTP 204 / Control silence). The
   robot stays on System 1; it does not retry into a saturated GPU. The
   queue is one slot per robot, so a chatty arm cannot fill the box and
@@ -69,6 +71,7 @@ forgotten after `--robot-idle-ms` so the next arm can take the slot.
 batch (one observation per robot; a newer sequence replaces the waiting one).
 Overflow is 204.
 A replayed or rewound `sequence` on the same `robot_id` is also 204.
+A jump larger than `--max-sequence-jump` (default 8; 0 never) is the same drop.
 
 ## Milestone 3: managed site
 

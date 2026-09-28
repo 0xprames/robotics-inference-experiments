@@ -161,7 +161,8 @@ does not keep a GPU slot. A `captured_at` in the future is **204** / stream sile
 A beat older than `--max-age-ms` (default 100; 0 never) is the same drop.
 A `deadline_at` farther than `--max-horizon-ms` (default 250; 0 never) is the same drop.
 A `sequence` that does not increase for that
-`robot_id` is **204** / stream silence. `/livez` stays up while the sidecar
+`robot_id`, or that jumps more than `--max-sequence-jump` (default 8; 0 never),
+is **204** / stream silence. `/livez` stays up while the sidecar
 loads; `/readyz` is **503** until it answers. `--max-cameras` (default 8) and
 `--max-jpeg-bytes` (default 512KiB) reject a frame flood with **400**; the
 error body does not echo JPEG bytes. `--max-joints` (default 32) is the same
@@ -189,7 +190,7 @@ is the ROS2-shaped adapter onto that path, not a second GPU API.
 ## Status
 
 Fake: vendor checkpoints. Real: deadline drop, clock-skew drop, max-age drop, max-horizon drop, chunk trim,
-bounded joints, max-steps cap,
+bounded joints, max-steps cap, sequence-jump cap,
 windowed fleet batching (deadline-clamped, radio-budgeted inbound and outbound, earliest-deadline-first), p50/p99, p99 admission gate, idle robot eviction, monotonic sequence, per-robot queue, queue backpressure, loopback HTTP or
 Unix-socket sidecar, digest-pinned local artifacts, local candidate rollback,
 outbound NodeReport (optional mTLS, fleet mux gauges including admit denials), streaming gRPC Control (persistent session), robot loop

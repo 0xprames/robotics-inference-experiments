@@ -252,6 +252,7 @@ mod tests {
             max_horizon: Duration::ZERO,
             max_joints: 32,
             max_steps: 16,
+            max_sequence_jump: 0,
         }
     }
 

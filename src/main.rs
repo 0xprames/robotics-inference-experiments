@@ -77,6 +77,9 @@ struct Cli {
     /// Action steps allowed on one returned chunk.
     #[arg(long, default_value_t = 16)]
     max_steps: usize,
+    /// Next sequence may advance by at most this. 0 never caps.
+    #[arg(long, default_value_t = 8)]
+    max_sequence_jump: u64,
     /// `hold` copies joints. `http` calls a loopback or unix VLA sidecar.
     #[arg(long, value_enum, default_value_t = PolicyKind::Hold)]
     policy: PolicyKind,
@@ -160,6 +163,7 @@ async fn main() -> Result<()> {
         max_horizon: Duration::from_millis(cli.max_horizon_ms),
         max_joints: cli.max_joints,
         max_steps: cli.max_steps,
+        max_sequence_jump: cli.max_sequence_jump,
     };
     let policy: Arc<dyn Policy> = match cli.policy {
         PolicyKind::Hold => Arc::new(HoldPolicy::default()),

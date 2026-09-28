@@ -304,6 +304,7 @@ mod tests {
             max_horizon: Duration::ZERO,
             max_joints: 32,
             max_steps: 16,
+            max_sequence_jump: 0,
         }
     }
 
@@ -515,6 +516,43 @@ mod tests {
         assert!(text.contains("robot_inference_rewound_total 2"));
         assert!(!text.contains("arm-"));
         assert!(!text.contains("jpeg"));
+    }
+
+    #[tokio::test]
+    async fn sequence_jump_is_system1() {
+        let app = router(Config {
+            max_sequence_jump: 8,
+            ..test_config()
+        });
+        let (status, _) = post_act_on(app.clone(), on_time_observation("arm-01", 2)).await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, body) = post_act_on(app.clone(), on_time_observation("arm-01", 11)).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert!(body.is_empty());
+        let (status, _) = post_act_on(app.clone(), on_time_observation("arm-01", 10)).await;
+        assert_eq!(status, StatusCode::OK);
+
+        let metrics = app
+            .oneshot(
+                Request::builder()
+                    .uri("/metrics")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let text = String::from_utf8(
+            metrics
+                .into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(text.contains("robot_inference_rewound_total 1"));
+        assert!(!text.contains("arm-"));
     }
 
     #[tokio::test]

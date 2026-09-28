@@ -33,6 +33,8 @@ pub struct Config {
     pub max_joints: usize,
     /// Action steps allowed on one returned chunk. Extra steps are stripped.
     pub max_steps: usize,
+    /// Next sequence may advance by at most this. Zero never caps the jump.
+    pub max_sequence_jump: u64,
 }
 
 impl Default for Config {
@@ -53,6 +55,7 @@ impl Default for Config {
             max_horizon: Duration::from_millis(250),
             max_joints: 32,
             max_steps: 16,
+            max_sequence_jump: 8,
         }
     }
 }

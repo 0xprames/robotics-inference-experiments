@@ -49,7 +49,9 @@ A future control plane is not in the observation or action path.
   dropped. When more robots
   wait than `--max-batch`, the tightest deadline is inferred first so a slack
   arm cannot delay a tight loop. A `sequence` that does
-  not increase for an admitted robot is dropped the same way.
+  not increase for an admitted robot is dropped the same way. A jump
+  larger than `--max-sequence-jump` (default 8; 0 never) is dropped the
+  same way, so a wrap cannot occupy the slot until idle forget.
 - Camera counts and JPEG sizes are capped (`--max-cameras`, `--max-jpeg-bytes`)
   so one robot cannot blow the fleet batch. Rejected frames are not logged.
   Joint counts (`--max-joints`) and action-step counts (`--max-steps`) are
