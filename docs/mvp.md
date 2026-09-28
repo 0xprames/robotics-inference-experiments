@@ -87,8 +87,8 @@ and drops chunks (onboard System 1). `--policy-candidate-url` is tried first
 when that sidecar is ready and digest-matched; otherwise the node stays on
 `--policy-url`. Candidate and current URLs are loopback HTTP or
 `unix:///path.sock`. `--policy-cmd` may spawn the sidecar (`examples/fake_vla.py`
-or `examples/openpi_bridge.py` or `examples/groot_bridge.py` or `examples/tensorrt_bridge.py`); if the child dies the node stays fail-closed.
-The OpenPI, GR00T, and TensorRT bridges map a fleet batch onto a loopback generation payload and
+or `examples/openpi_bridge.py` or `examples/groot_bridge.py` or `examples/tensorrt_bridge.py` or `examples/lerobot_bridge.py`); if the child dies the node stays fail-closed.
+The OpenPI, GR00T, TensorRT, and LeRobot bridges map a fleet batch onto a loopback generation payload and
 never take a cloud URL. A down loopback generator is not-ready. There is no cloud failover. `--report-url` dials out with
 `NodeReport` (node id, version, report id, state, consecutive failures,
 admitted robots, last batch size, p99 microseconds, admit denials,

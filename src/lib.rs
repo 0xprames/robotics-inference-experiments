@@ -6,6 +6,7 @@ mod client;
 mod config;
 mod groot;
 mod grpc;
+mod lerobot;
 mod metrics;
 mod openpi;
 mod policy;
@@ -24,6 +25,9 @@ pub use client::{ActClient, ControlClient, ControlSession, Followthrough};
 pub use config::Config;
 pub use groot::{GrootBackend, chunk_from_groot, observation_to_groot, parse_groot_backend};
 pub use grpc::serve_grpc;
+pub use lerobot::{
+    LerobotBackend, chunk_from_lerobot, observation_to_lerobot, parse_lerobot_backend,
+};
 pub use openpi::{OpenPiBackend, chunk_from_openpi, observation_to_openpi, parse_openpi_backend};
 pub use policy::{HoldPolicy, Policy, hold_chunk, is_late, is_stale};
 pub use protocol::{ActionChunk, Observation, check_frames, check_joints, need_by};

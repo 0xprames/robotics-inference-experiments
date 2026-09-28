@@ -85,6 +85,17 @@ weights. Non-loopback backends are rejected at startup.
 `{inputs: state, video}` out, `outputs.actions` in. It is not a TensorRT
 engine. Non-loopback backends are rejected at startup.
 
+`examples/lerobot_bridge.py` is the same adapter for a site LeRobot
+`select_action` process: `observation.state` / `observation.images.*` out,
+`action` in. It is not HuggingFace weights. Non-loopback backends are
+rejected at startup.
+
+```sh
+cargo run --release -- --bind 127.0.0.1:8080 --policy http \
+  --policy-url unix:///tmp/vla.sock \
+  --policy-cmd "python3 examples/lerobot_bridge.py --bind unix:///tmp/vla.sock --backend hold"
+```
+
 ```sh
 cargo run --release -- --bind 127.0.0.1:8080 --policy http \
   --policy-url unix:///tmp/vla.sock \
@@ -199,7 +210,7 @@ windowed fleet batching (deadline-clamped, radio-budgeted inbound and outbound, 
 Unix-socket sidecar, digest-pinned local artifacts, local candidate rollback,
 outbound NodeReport (optional mTLS, fleet mux gauges including admit denials), streaming gRPC Control (persistent session), robot loop
 fail-closed to System 1, expired-chunk drop, bounded camera frames,
-supervised local sidecar, OpenPI-shaped loopback bridge, GR00T-shaped loopback bridge, TensorRT/Triton-shaped loopback bridge, ROS2-shaped /v1/ros2 adapter, site-LAN bind (no 0.0.0.0), optional robot mTLS
+supervised local sidecar, OpenPI-shaped loopback bridge, GR00T-shaped loopback bridge, TensorRT/Triton-shaped loopback bridge, LeRobot-shaped loopback bridge, ROS2-shaped /v1/ros2 adapter, site-LAN bind (no 0.0.0.0), optional robot mTLS
 (HTTP and gRPC Control clients),
 fail-closed 204 / stream silence, no upstream field.
 

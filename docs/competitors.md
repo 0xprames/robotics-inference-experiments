@@ -100,7 +100,9 @@ in our lane even if it says “robot inference.”
 - **Segment:** researchers and robot teams already on the OpenPI client.
 - **Relation:** InstinctFlash speaks OpenPI WebSocket; `examples/openpi_bridge.py`
   maps our `/v1/infer` batch onto that loopback payload so a π0/InstinctFlash
-  process can be `--policy-cmd`. A robot talking OpenPI directly is still not
+  process can be `--policy-cmd`. `examples/lerobot_bridge.py` is the same
+  adapter for a site `select_action` process (`observation.state` /
+  `observation.images.*`). A robot talking OpenPI or LeRobot directly is still not
   our `/v1/act` deadline contract.
 
 ### TensorRT / Isaac
