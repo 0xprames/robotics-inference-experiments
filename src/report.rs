@@ -32,6 +32,12 @@ pub struct NodeReport {
     pub backpressure: u64,
     #[serde(default)]
     pub rewound: u64,
+    /// Observations dropped late, skewed, aged, or past horizon.
+    #[serde(default)]
+    pub late_drops: u64,
+    /// Waiting observations replaced by a newer sequence for the same robot.
+    #[serde(default)]
+    pub superseded: u64,
 }
 
 /// PEM bundle for outbound mTLS. Observations are never part of this path.
@@ -82,6 +88,8 @@ pub fn spawn_reporter(
                 admit_denied: snap.admit_denied,
                 backpressure: snap.backpressure,
                 rewound: snap.rewound,
+                late_drops: snap.late_drops,
+                superseded: snap.superseded,
             };
             match client
                 .post(report_url.clone())
@@ -212,11 +220,15 @@ mod tests {
             admit_denied: 0,
             backpressure: 0,
             rewound: 0,
+            late_drops: 3,
+            superseded: 1,
         };
         let value = serde_json::to_value(&report).unwrap();
         assert_eq!(value["admitted_robots"], 1);
         assert_eq!(value["p99_us"], 4000);
         assert_eq!(value["admit_denied"], 0);
+        assert_eq!(value["late_drops"], 3);
+        assert_eq!(value["superseded"], 1);
         assert!(value.get("cameras").is_none());
         assert!(value.get("joints").is_none());
         assert!(value.get("proprioception").is_none());
@@ -245,6 +257,8 @@ mod tests {
         assert_eq!(legacy.admit_denied, 0);
         assert_eq!(legacy.backpressure, 0);
         assert_eq!(legacy.rewound, 0);
+        assert_eq!(legacy.late_drops, 0);
+        assert_eq!(legacy.superseded, 0);
     }
 
     #[test]
@@ -305,6 +319,8 @@ mod tests {
         });
         let app = App::new(Config::default(), Arc::new(HoldPolicy::default()));
         app.metrics.record_serve(Duration::from_millis(4));
+        app.metrics.record_drop();
+        app.metrics.record_superseded();
         assert_eq!(
             app.admission.check("arm-01"),
             crate::admission::Decision::Admit
@@ -336,6 +352,8 @@ mod tests {
         assert_eq!(report.admit_denied, 0);
         assert_eq!(report.backpressure, 0);
         assert_eq!(report.rewound, 0);
+        assert_eq!(report.late_drops, 1);
+        assert_eq!(report.superseded, 1);
         assert!(body.get("cameras").is_none());
         assert!(body.get("jpeg").is_none());
         assert!(!body.to_string().contains("joint"));

@@ -69,6 +69,8 @@ message NodeReport {
   uint64 admit_denied = 9;
   uint64 backpressure = 10;
   uint64 rewound = 11;
+  uint64 late_drops = 12;
+  uint64 superseded = 13;
 }
 
 enum RuntimeState {

@@ -151,7 +151,8 @@ hashes a local engine/weights file and uses that digest. Optional
 `--policy-candidate-url` is used when that sidecar is ready; otherwise the
 node rolls back to `--policy-url`. Optional `--report-url` (loopback or
 RFC1918) POSTs `NodeReport` lifecycle and fleet-mux gauges only (admitted
-robots, last batch size, p99, admit denials, backpressure, rewinds) — never cameras or joints. HTTPS reports require
+robots, last batch size, p99, admit denials, backpressure, rewinds, late
+drops, superseded) — never cameras or joints. HTTPS reports require
 `--report-tls-ca`, `--report-tls-cert`, and `--report-tls-key`; public
 WebPKI roots are disabled.
 
@@ -210,7 +211,7 @@ Fake: vendor checkpoints. Real: deadline drop, clock-skew drop, max-age drop, ma
 bounded joints, max-steps cap, sequence-jump cap, execution-interval schedule, bounded robot_id,
 windowed fleet batching (deadline-clamped, radio-budgeted inbound and outbound, earliest-need-first), p50/p99, p99 admission gate, idle robot eviction, monotonic sequence, per-robot queue, queue backpressure, loopback HTTP or
 Unix-socket sidecar, digest-pinned local artifacts, local candidate rollback,
-outbound NodeReport (optional mTLS, fleet mux gauges including admit denials), streaming gRPC Control (persistent session), robot loop
+outbound NodeReport (optional mTLS, fleet mux gauges including admit denials, late drops, superseded), streaming gRPC Control (persistent session), robot loop
 fail-closed to System 1, expired-chunk drop, bounded camera frames,
 supervised local sidecar, OpenPI-shaped loopback bridge, GR00T-shaped loopback bridge, TensorRT/Triton-shaped loopback bridge, LeRobot-shaped loopback bridge, ROS2-shaped /v1/ros2 adapter, site-LAN bind (no 0.0.0.0), optional robot mTLS
 (HTTP and gRPC Control clients),

@@ -93,7 +93,7 @@ The OpenPI, GR00T, TensorRT, and LeRobot bridges map a fleet batch onto a loopba
 never take a cloud URL. A down loopback generator is not-ready. There is no cloud failover. `--report-url` dials out with
 `NodeReport` (node id, version, report id, state, consecutive failures,
 admitted robots, last batch size, p99 microseconds, admit denials,
-backpressure, rewinds) and never cameras, joints,
+backpressure, rewinds, late drops, superseded) and never cameras, joints,
 or actions. HTTPS `--report-url` requires
 `--report-tls-ca`, `--report-tls-cert`, and `--report-tls-key`. The node still
 does not listen for inbound management.
