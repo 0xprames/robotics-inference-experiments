@@ -46,15 +46,17 @@ in our lane even if it says “robot inference.”
 - **Fleet batch:** yes.
 - **Not:** site-LAN bind, digest-pinned artifacts, radio budget, a hard
   `deadline_at`. Cloud placement is part of the scheduler.
-- **Relation:** nearest published design for the mux job, and the one to
-  read before a rework. Worth stealing only as ideas: execution-interval
-  metadata on the request, trimming the executable prefix of a chunk, and
-  scheduling by when the arm next needs a chunk. Importing the design
-  whole adds cloud spill and replaces “late means silence” with “late
-  means refetch and trim.” That is a different product from this node,
-  and it is not Dropbear’s hosted catalog either.
+- **Taken:** `last_interval_ms` on the observation. `need_by` is capture
+  plus that interval, clamped to `deadline_at`; zero keeps the deadline
+  schedule. The batch window and earliest-first order use `need_by`.
+  `trim_chunk` keeps the prefix of steps whose durations fit before
+  `valid_until` minus the radio budget. An empty prefix is silence.
+- **Left:** a horizon taken from diffusion confidence, wait-ratio over
+  the whole task lifetime, refetching a stale observation and still
+  serving it, and cloud spill. Those stay out. Kairos remains a different
+  product from this node, and from Dropbear’s hosted catalog.
 - **Links:** https://arxiv.org/abs/2605.11381
-- **Reviewed:** 2026-09-26 (arXiv abstract and body).
+- **Reviewed:** 2026-10-03 (arXiv body; taken items are on main).
 
 ### General Instinct — InstinctFlash
 
