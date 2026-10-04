@@ -15,9 +15,9 @@ import urllib.request
 from datetime import datetime, timezone
 
 
-def beat(robot_id: str, sequence: int, deadline_ms: int) -> dict:
+def beat(robot_id: str, sequence: int, deadline_ms: int, last_interval_ms: int = 0) -> dict:
     now = datetime.now(timezone.utc)
-    return {
+    payload = {
         "robot_id": robot_id,
         "sequence": sequence,
         "deadline_ms": deadline_ms,
@@ -33,9 +33,21 @@ def beat(robot_id: str, sequence: int, deadline_ms: int) -> dict:
         },
         "images": [],
     }
+    if last_interval_ms:
+        payload["last_interval_ms"] = last_interval_ms
+    return payload
 
 
-def followthrough(url: str, payload: dict, timeout: float) -> str:
+def interval_ms(trajectory: dict) -> int:
+    total = 0
+    for point in trajectory.get("points") or []:
+        stamp = point.get("time_from_start") or {}
+        total += int(stamp.get("sec") or 0) * 1000
+        total += int(stamp.get("nanosec") or 0) // 1_000_000
+    return total
+
+
+def followthrough(url: str, payload: dict, timeout: float) -> tuple[str, int]:
     request = urllib.request.Request(
         url,
         data=json.dumps(payload).encode(),
@@ -48,12 +60,12 @@ def followthrough(url: str, payload: dict, timeout: float) -> str:
                 trajectory = json.loads(response.read().decode())
                 points = trajectory.get("points") or []
                 if not points:
-                    return "SYSTEM1"
+                    return "SYSTEM1", 0
                 joints = points[0]["positions"]
-                return f"TRAJECTORY joints={joints}"
-            return "SYSTEM1"
+                return f"TRAJECTORY joints={joints}", interval_ms(trajectory)
+            return "SYSTEM1", 0
     except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, OSError):
-        return "SYSTEM1"
+        return "SYSTEM1", 0
 
 
 def main() -> None:
@@ -66,10 +78,11 @@ def main() -> None:
     parser.add_argument("--timeout", type=float, default=0.2)
     args = parser.parse_args()
     period = 1.0 / args.hz if args.hz > 0 else 0.1
+    last_interval_ms = 0
     for sequence in range(1, args.beats + 1):
-        line = followthrough(
+        line, last_interval_ms = followthrough(
             args.url,
-            beat(args.robot_id, sequence, args.deadline_ms),
+            beat(args.robot_id, sequence, args.deadline_ms, last_interval_ms),
             args.timeout,
         )
         print(f"{sequence} {line}")

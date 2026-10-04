@@ -10,6 +10,9 @@ pub struct Ros2Beat {
     pub robot_id: String,
     pub sequence: u64,
     pub deadline_ms: u64,
+    /// Previous execution interval. Zero schedules by `deadline_ms` only.
+    #[serde(default)]
+    pub last_interval_ms: u32,
     pub joint_state: JointState,
     #[serde(default)]
     pub images: Vec<CompressedImage>,
@@ -99,7 +102,7 @@ pub fn observation_from_ros2(
         sequence: beat.sequence,
         captured_at,
         deadline_at,
-        last_interval_ms: 0,
+        last_interval_ms: beat.last_interval_ms,
         cameras,
         proprioception: Proprioception {
             joint_positions: beat.joint_state.position.clone(),
@@ -197,6 +200,7 @@ mod tests {
             robot_id: "arm-01".into(),
             sequence: 3,
             deadline_ms: 80,
+            last_interval_ms: 0,
             joint_state: JointState {
                 position: vec![0.2, -0.4],
                 name: vec!["j0".into(), "j1".into()],
@@ -214,7 +218,16 @@ mod tests {
         assert_eq!(observation.sequence, 3);
         assert_eq!(observation.proprioception.joint_positions, vec![0.2, -0.4]);
         assert_eq!(observation.deadline_at, now + Duration::milliseconds(80));
+        assert_eq!(observation.last_interval_ms, 0);
         assert!(observation.cameras.is_empty());
+    }
+
+    #[test]
+    fn maps_last_interval() {
+        let mut beat = beat();
+        beat.last_interval_ms = 40;
+        let observation = observation_from_ros2(&beat, Utc::now()).unwrap();
+        assert_eq!(observation.last_interval_ms, 40);
     }
 
     #[test]

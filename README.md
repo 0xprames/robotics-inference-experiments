@@ -193,8 +193,9 @@ dead link is System 1**. It does not retry another URL. The next beat carries
 arm next needs an action.
 `--pull-cable N` switches to a closed port after beat N.
 `examples/ros2_loop.py` is the same fail-closed loop with a ROS2 JointState in
-and a JointTrajectory out (`POST /v1/ros2`); camera `data` must be JPEG bytes,
-not a URL.
+and a JointTrajectory out (`POST /v1/ros2`). The next beat carries
+`last_interval_ms` summed from the trajectory's `time_from_start` stamps.
+Camera `data` must be JPEG bytes, not a URL.
 Rust `ActClient` and `ControlClient` are the same contract on HTTP and gRPC
 `Control`; HTTPS / TLS-Control require site mTLS and never public WebPKI.
 `ControlClient::session` keeps the bidi stream open across beats: silence is

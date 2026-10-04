@@ -27,8 +27,10 @@ camera frames, joints, or actions.
 - Speak a documented protocol (proto + HTTP + gRPC `Control` stream), not chat completions.
   A robot can keep one `Control` stream open; late beats are silence, not a
   new RPC. `POST /v1/ros2` accepts a ROS2-shaped JointState / CompressedImage
-  beat and returns a JointTrajectory, on the same deadline path. Image URLs
-  are rejected. `examples/ros2_loop.py` is that client contract.
+  beat and returns a JointTrajectory, on the same deadline path. Optional
+  `last_interval_ms` is the previous execution interval, the same field as
+  `/v1/act`. Image URLs are rejected. `examples/ros2_loop.py` is that client
+  contract.
 - Keep liveness up while the policy is loading; readiness fails closed.
 - Demonstrate cable-pull: missing chunks do not crash the client contract.
 - No configuration field for a hosted vision or policy API. `--policy http`
