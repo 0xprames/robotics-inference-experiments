@@ -12,7 +12,7 @@ use crate::grpc::pb;
 use crate::grpc::pb::robot_inference_client::RobotInferenceClient;
 use crate::grpc::{action_chunk_from_proto, observation_to_proto};
 use crate::policy::is_stale;
-use crate::protocol::{ActionChunk, Observation};
+use crate::protocol::{ActionChunk, Observation, executed_interval_ms};
 use crate::report::parse_site_http_url;
 
 /// Robot-side follow-through: a chunk, or onboard System 1. Never a second URL.
@@ -20,6 +20,21 @@ use crate::report::parse_site_http_url;
 pub enum Followthrough {
     Chunk(ActionChunk),
     System1,
+}
+
+impl Followthrough {
+    /// Milliseconds of the applied chunk. System 1 is zero so the next beat uses the deadline.
+    pub fn executed_ms(&self) -> u32 {
+        match self {
+            Followthrough::Chunk(chunk) => executed_interval_ms(chunk),
+            Followthrough::System1 => 0,
+        }
+    }
+}
+
+/// Put the applied interval on the next observation. System 1 clears it.
+pub fn carry_interval(observation: &mut Observation, previous: &Followthrough) {
+    observation.last_interval_ms = previous.executed_ms();
 }
 
 #[derive(Clone, Debug)]
@@ -224,7 +239,7 @@ fn wait_budget(timeout: Duration, observation: &Observation) -> Duration {
 
 #[cfg(test)]
 mod tests {
-    use super::{ActClient, ControlClient, Followthrough};
+    use super::{ActClient, ControlClient, Followthrough, carry_interval};
     use crate::app::App;
     use crate::config::Config;
     use crate::policy::HoldPolicy;
@@ -540,6 +555,22 @@ mod tests {
             }
             Followthrough::System1 => panic!("stream must survive silence"),
         }
+    }
+
+    #[tokio::test]
+    async fn control_session_carries_the_applied_interval() {
+        let addr = serve_control(None).await;
+        let client =
+            ControlClient::new(&format!("http://{addr}"), Duration::from_millis(200)).unwrap();
+        let mut session = client.session().await.expect("session");
+        let first = session.followthrough(&beat(1, false)).await;
+        assert_eq!(first.executed_ms(), 50);
+        let mut next = beat(2, false);
+        carry_interval(&mut next, &first);
+        assert_eq!(next.last_interval_ms, 50);
+        let silence = session.followthrough(&beat(2, true)).await;
+        carry_interval(&mut next, &silence);
+        assert_eq!(next.last_interval_ms, 0);
     }
 
     #[tokio::test]

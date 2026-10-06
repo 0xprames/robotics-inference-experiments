@@ -163,6 +163,13 @@ pub fn check_robot_id(robot_id: &str, max_bytes: usize) -> Result<(), RobotIdErr
     Ok(())
 }
 
+/// Sum of step durations on an applied chunk. Saturates at `u32::MAX`.
+pub fn executed_interval_ms(chunk: &ActionChunk) -> u32 {
+    chunk.steps.iter().fold(0u32, |total, step| {
+        total.saturating_add(step.duration_ms)
+    })
+}
+
 /// When the arm next needs a chunk. Zero `last_interval_ms` is `deadline_at`.
 pub fn need_by(observation: &Observation) -> DateTime<Utc> {
     if observation.last_interval_ms == 0 {
@@ -181,7 +188,8 @@ pub fn need_by(observation: &Observation) -> DateTime<Utc> {
 mod tests {
     use super::{
         ActionChunk, ActionStep, CameraFrame, FrameError, JointError, Observation, Proprioception,
-        RobotIdError, check_chunk, check_frames, check_joints, check_robot_id, need_by,
+        RobotIdError, check_chunk, check_frames, check_joints, check_robot_id,
+        executed_interval_ms, need_by,
     };
     use chrono::Utc;
 
@@ -278,6 +286,29 @@ mod tests {
             }],
         };
         assert_eq!(check_chunk(&chunk, 32, 16), Err(JointError::NonFinite));
+    }
+
+    #[test]
+    fn executed_interval_sums_steps() {
+        let chunk = ActionChunk {
+            robot_id: "arm-01".into(),
+            in_response_to_sequence: 1,
+            valid_until: Utc::now(),
+            steps: vec![
+                ActionStep {
+                    joint_positions: vec![0.1],
+                    duration_ms: 50,
+                },
+                ActionStep {
+                    joint_positions: vec![0.2],
+                    duration_ms: 20,
+                },
+            ],
+        };
+        assert_eq!(executed_interval_ms(&chunk), 70);
+        let mut overflow = chunk;
+        overflow.steps[0].duration_ms = u32::MAX;
+        assert_eq!(executed_interval_ms(&overflow), u32::MAX);
     }
 
     #[test]

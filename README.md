@@ -198,6 +198,8 @@ and a JointTrajectory out (`POST /v1/ros2`). The next beat carries
 Camera `data` must be JPEG bytes, not a URL.
 Rust `ActClient` and `ControlClient` are the same contract on HTTP and gRPC
 `Control`; HTTPS / TLS-Control require site mTLS and never public WebPKI.
+`carry_interval` writes the applied chunk's step durations onto the next
+observation as `last_interval_ms`. System 1 clears it.
 `ControlClient::session` keeps the bidi stream open across beats: silence is
 System 1 and does not tear the RPC down.
 
