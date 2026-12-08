@@ -16,6 +16,12 @@ The node is a Rust prototype (about 8,000 lines). The model side is faked:
 no vendor weights or checkpoints are included, only adapters shaped like
 their APIs.
 
+Inspired by [ROSA: A Robotics Foundation Model Serving System for Robot
+Factories](https://arxiv.org/abs/2607.01088) (NVIDIA Research and Stanford,
+2026), which argues for a fleet sharing server-class GPUs over the factory
+network. This is an independent prototype, not an implementation of that
+paper.
+
 ## What was tried
 
 **Deadlines that fail closed.** Every observation carries a deadline. The
